@@ -8,6 +8,8 @@
 - **MCP tool titles and two more hints.** `$title` sets the title MCP clients show (the name as a headline when null); `$additive` tells them a Write that only creates, adds or duplicates destroys nothing (`destructiveHint: false`), and `actions:check` fails it on any other effect; `$openWorld` sends `openWorldHint` for an action that sends email or calls a third party, which an External action always sends ([MCP](docs/mcp.md#what-a-client-sees)).
 - **The base MCP path on its own host (`mcp.url`).** Set `mcp.url` (or `AGENTIC_ACTIONS_MCP_URL`) to an origin such as `https://mcp.example.com`, and the base path answers on that host only, while the app, its sign-in, Passport and the tenant path stay where they are. An OAuth authorization on the app's host whose `resource` is the base path on that host connects it. A value that is not an absolute http(s) origin mounts nothing at the base path and fails the new MCP URL row of `actions:check`, which also warns for plain http outside the local and testing environments ([its own host](docs/mcp.md#the-base-path-on-its-own-host)).
 
+- **The consent screen chooses the tenant on the base path.** While the base path takes a tenant argument (`mcp.tenant_argument` with `tenant.directory`), an OAuth consent for it offers every tenant ("All my stores", the default) or one of the person's tenants they may use now, by name and address. One tenant narrows the connection to it, as a tenant path's connection is, through refreshes, until the person approves the client again. The choice is read again at Allow: a value that is not empty or the key of a tenant offered now answers 403 before any token is revoked or code issued. A person with no tenant they may use gets a 403 instead of the screen. `Consent::toArray()` gains `choices` (null elsewhere), and the package's page shows it as radios; a page without a tenant argument renders as before ([what the person sees](docs/mcp.md#what-the-person-sees)).
+
 ### Changed
 
 - **`tools/list` answers every tool in one page.** A client gets them all without following a cursor.
@@ -18,6 +20,7 @@
 
 ### Upgrading
 
+- **A consent page of your own posts the base path's tenant choice.** With a tenant argument set, `Consent::toArray()['choices']` holds the options; post the chosen `value` under its `field` with Allow. A page that posts none connects every tenant.
 - **`$title`, `$additive` and `$openWorld` are now properties of `Action`.** An action that declares one of them for its own use, such as `private ?string $title` holding state, fails to load (PHP refuses a narrower visibility or another type), and a `protected ?string $title` with a value becomes the tool's MCP title. Rename such a property.
 - **A route of your own at the base path's URI that answers on every host keeps the package off it once `mcp.url` is set.** Bind that route to your app's host with `Route::domain()`, and `actions:check` passes.
 - **A Passport token with no package connection now answers 401 on the package's MCP URLs**, so a client that connected through another MCP server of the app, or without `resource`, signs in again and connects through the consent screen. A test that acts with `Passport::actingAs()` on those URLs creates a connection first ([testing OAuth](docs/mcp.md#testing-oauth)).

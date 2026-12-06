@@ -9,6 +9,10 @@ use Illuminate\Testing\TestResponse;
 use Laravel\Passport\ClientRepository;
 use Symfony\Component\HttpFoundation\Response;
 use Tests\Fixtures\Mcp\JsonRpc;
+use Tests\Fixtures\Mcp\Stores\AccountName;
+use Tests\Fixtures\Mcp\Stores\StoreAddPost;
+use Tests\Fixtures\Mcp\Stores\StoreDirectory;
+use Tests\Fixtures\Mcp\Stores\StorePosts;
 use Tests\Fixtures\Tenancy\TeamMembership;
 use Tests\TestCase;
 use Workbench\App\Models\Team;
@@ -65,6 +69,25 @@ final class Flow
             'agentic-actions.mcp.tenant_path' => 'mcp/t/{team}',
             ...$config,
         ];
+    }
+
+    /**
+     * The teams application with the base path on "mcp" taking a "store" argument: the store fixtures, and the
+     * person's teams as stores (StoreDirectory). Its consent for the base path offers every store or one.
+     *
+     * @param  array<string, mixed>  $config
+     * @return array<string, mixed>
+     */
+    public static function stores(array $config = []): array
+    {
+        return self::teams([
+            'agentic-actions.discovery.paths' => [],
+            'agentic-actions.discovery.classes' => [StorePosts::class, StoreAddPost::class, AccountName::class],
+            'agentic-actions.mcp.path' => 'mcp',
+            'agentic-actions.mcp.tenant_argument' => 'store',
+            'agentic-actions.tenant.directory' => StoreDirectory::class,
+            ...$config,
+        ]);
     }
 
     /**
@@ -212,16 +235,18 @@ final class Flow
     }
 
     /**
-     * Register, authorize for a resource, approve and take the token: the access token.
+     * Register, authorize for a resource, approve with any extra fields and take the token: the access token.
+     *
+     * @param  array<string, mixed>  $fields
      */
-    public function connect(Authenticatable $person, ?string $resource, string $scope = 'actions:read actions:write'): string
+    public function connect(Authenticatable $person, ?string $resource, string $scope = 'actions:read actions:write', array $fields = []): string
     {
         if ($this->client === '') {
             $this->register();
         }
 
         $this->authorize($person, $resource, $scope)->assertOk();
-        $this->approve()->assertRedirect();
+        $this->approve($fields)->assertRedirect();
         $this->token($resource)->assertOk();
 
         return $this->accessToken();

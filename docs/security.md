@@ -70,6 +70,8 @@ These cover the MCP server the package mounts. See [MCP](mcp.md) for the recipe 
 
 - The consent screen appears for every authorization naming one of the package's MCP URLs. It names the client, where its answer goes and the tenant, cannot be framed, and only an approval of the screen the person saw, by that person, records a connection. The Allow of a screen the person denied changes nothing.
 
+- While the base path takes a tenant argument, its screen offers every tenant or one the person may use now, and a person with none is refused. At Allow the person's tenants are read again before anything is revoked or issued: an empty choice connects every tenant, the key of a tenant offered now narrows the connection to it, and anything else, a list, a tenant the person left after the screen, or another person's, answers 403 and changes nothing. A tenant path's connection is always its path's tenant, whatever an approval posts.
+
 - Approving revokes every token, refresh token and unused code the client held for the person before, and the connection records the scopes the person approved: any token of that client and person reaches no more than the last screen they approved.
 
 - The package's MCP URLs take only S256 PKCE and only the path's scopes, from clients limited to the authorization code and refresh grants whose redirect addresses are plain ASCII with no backslash. The scopes it registers are read and write only.
