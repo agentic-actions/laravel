@@ -162,3 +162,14 @@ it('offers no choice on the base path without a tenant argument, and ignores a p
 
     expect(McpConnection::for($alice)->sole()->tenant_id)->toBeNull();
 });
+
+it('narrows a tenant path\'s connection to its tenant on the base path, and grants it nothing there without a tenant argument', function () {
+    $token = $this->flow->connect($this->alice, url('/mcp/t/acme'), 'actions:read');
+
+    expect($this->flow->tools($token, '/mcp'))->toBe(['list-stores', 'store-posts'])
+        ->and(pickerCall($this->flow, $token, 'store-posts', ['store' => 'globex']))->toBe(['Not done: this connection only works in "Acme". Reconnect to use another store.', true]);
+
+    config(['agentic-actions.mcp.tenant_argument' => null]);
+
+    expect($this->flow->tools($token, '/mcp'))->toBe([]);
+});

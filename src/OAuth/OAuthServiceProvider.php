@@ -34,6 +34,8 @@ final class OAuthServiceProvider extends ServiceProvider
             Passport::tokensCan([
                 (string) config('agentic-actions.abilities.read') => (string) __('agentic-actions::oauth.abilities.read', ['app' => config('app.name')]),
                 (string) config('agentic-actions.abilities.write') => (string) __('agentic-actions::oauth.abilities.write', ['app' => config('app.name')]),
+                (string) config('agentic-actions.abilities.destructive') => (string) __('agentic-actions::oauth.abilities.destructive', ['app' => config('app.name')]),
+                (string) config('agentic-actions.abilities.external') => (string) __('agentic-actions::oauth.abilities.external', ['app' => config('app.name')]),
                 ...Passport::$scopes,
             ]);
 

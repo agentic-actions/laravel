@@ -161,8 +161,8 @@ final class McpMount
     {
         $served = array_filter(app(ActionRegistry::class)->on(Surface::Mcp), fn (Entry $entry): bool => self::servedOn($entry, $tenantScoped));
 
-        // An OAuth connection holds the read and write abilities only, so a confirmed action's ability is never a scope.
-        $effects = array_filter(Effect::cases(), fn (Effect $effect): bool => $effect->isModelSafe() && in_array($effect, array_column($served, 'effect'), true));
+        // A Destructive or External action is served only behind a confirmation of each call, so its ability is a scope.
+        $effects = array_filter(Effect::cases(), fn (Effect $effect): bool => in_array($effect, array_column($served, 'effect'), true));
 
         return array_values(array_map(fn (Effect $effect): string => (string) config("agentic-actions.abilities.{$effect->value}"), $effects));
     }

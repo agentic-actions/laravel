@@ -37,7 +37,7 @@ beforeEach(function () {
     Post::query()->forceCreate(['user_id' => $this->user->id, 'team_id' => $this->acme->id, 'title' => 'Acme plan', 'body' => 'x', 'status' => 'draft']);
 });
 
-it('lists a confirmed action, with its hints and an optional confirm argument, only for a token holding its ability, never as an OAuth scope', function () {
+it('lists a confirmed action, with its hints and an optional confirm argument, only for a token holding its ability, which is also the path\'s OAuth scope', function () {
     $tools = collect($this->mcp('/mcp/t/acme', JsonRpc::legacy('tools/list'), $this->token)->json('result.tools'))->keyBy('name');
     $readWrite = $this->user->createToken('client', ['actions:read', 'actions:write'])->plainTextToken;
 
@@ -48,7 +48,7 @@ it('lists a confirmed action, with its hints and an optional confirm argument, o
         ->and($tools['confirm-delete-post']['inputSchema']['required'])->toBe(['title'])
         ->and($tools['mcp-team-read']['inputSchema']['properties'] ?? [])->not->toHaveKey('confirm')
         ->and($this->mcp('/mcp/t/acme', JsonRpc::legacy('tools/list'), $readWrite)->json('result.tools.*.name'))->toBe(['mcp-team-read'])
-        ->and(McpMount::scopes(true))->toBe(['actions:read']);
+        ->and(McpMount::scopes(true))->toBe(['actions:read', 'actions:destructive', 'actions:external']);
 
     // The one account-level action is a Destructive one under a bare #[Expose]: it opens no MCP path.
     $this->mcp('/mcp/actions', JsonRpc::legacy('tools/list'), $this->token)->assertNotFound();

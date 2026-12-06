@@ -75,6 +75,8 @@ it('merges its scopes into Passport\'s, keeping the app\'s own scopes and descri
     expect(Passport::$scopes)->toBe([
         'actions:read' => 'The app\'s own words',
         'actions:write' => 'Create and change what you can change',
+        'actions:destructive' => 'Delete what you can delete',
+        'actions:external' => 'Act outside Laravel for you, such as sending messages',
         'admin' => 'Administer',
     ]);
 

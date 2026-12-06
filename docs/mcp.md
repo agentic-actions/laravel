@@ -242,7 +242,7 @@ The tool is listed for a token that names the effect's ability (`actions:destruc
 - A call that would be refused as it stands, such as one your rules or `authorize()` refuse, gets that refusal at once, with no confirmation.
 - On the base path in stores mode, every sentence, and the form's message, names the store.
 - Codes and request states are single-use claims in your cache store, as agents' confirmations are, so use a database, redis, memcached or dynamodb store every server shares; `actions:check` warns otherwise.
-- An OAuth connection holds read and write only, so only a token that names the ability, such as a Sanctum token, reaches a confirmed action.
+- An OAuth connection reaches a confirmed action when the person approved its scope (`actions:destructive` or `actions:external`, shown as "Delete what you can delete" and "Act outside the app for you"), which the path offers only while it serves such an action.
 
 With the code, the person's answer passes through the client's model: the package knows the call is the one the card described, not that a person read it. A model that ignores the server's instructions can send the code back unasked. Use `mcp: 'confirm'` where that is acceptable, and prefer clients that show forms.
 
@@ -576,7 +576,7 @@ The package refuses, with one and the same 403 page, an unknown tenant or one th
 
 ### What a connection reaches
 
-- The client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved (the base path or one tenant's path), within the read and write abilities they approved. It never reaches a Destructive or External action, confirmed or not.
+- The client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved (the base path or one tenant's path), within the abilities they approved. A Destructive or External ability reaches only confirmed actions, each call after it is confirmed, and never an action without `mcp: 'confirm'`.
 - It is a Passport token. Like any Passport token, it signs the person in on every route of a Passport guard, so your own `auth:api` routes check a scope (`scope:…` or `scopes:…` middleware) or leave that guard. `actions:check` fails an unscoped one while registration is open.
 - One URL per client and person. Approving the same client for another URL moves the connection there, and every token and code it held for the earlier URL stops working.
 - Approving revokes every token, refresh token and unused code the client held for the person before, so the connection's tokens all come from that approval.

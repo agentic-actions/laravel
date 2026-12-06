@@ -21,7 +21,7 @@
 - **The reason a Destructive or External action stays off MCP** now reads "effect destructive: offered to MCP only with #[Expose(mcp: 'confirm')], which waits for the person on every call" (or `external`) in `actions:list`, `MisconfiguredExposure` and the manifest, instead of "MCP has no confirmation step".
 - **The MCP server's instructions** tell the client's model that an answer asking for the person's confirmation is not a refusal, in English and Arabic.
 - **The snapshot's `mcp` value is `"confirm"`** for an action MCP serves behind a confirmation, and stays `true` or `false` for every other action, so an existing snapshot is unchanged.
-- **An OAuth connection's scopes stay read and write.** The scopes a path advertises leave out the Destructive and External actions a confirmed action adds, and `actions:check` warns about a cache store that cannot hold MCP confirmations, as it does for agents'.
+- **An OAuth connection can approve the Destructive and External scopes** on a path that serves a confirmed action: the package registers all four effects' abilities as Passport scopes, a path offers only those its actions need, and a connection's token holds the ones the person approved. `actions:check` warns about a cache store that cannot hold MCP confirmations, as it does for agents'.
 
 ### Upgrading
 

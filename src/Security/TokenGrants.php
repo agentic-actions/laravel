@@ -3,7 +3,9 @@
 namespace AgenticActions\Security;
 
 use AgenticActions\Contracts\ReadsTokenGrants;
+use AgenticActions\Effect;
 use AgenticActions\Mcp\McpMount;
+use AgenticActions\Mcp\TenantArgument;
 use AgenticActions\OAuth\McpConnection;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -89,8 +91,8 @@ final class TokenGrants implements ReadsTokenGrants
     }
 
     /**
-     * A Passport token's read and write scopes that its connection's approval named, only on the package MCP route
-     * the connection names, plus its tenant grant. A token with no client or no connection, and every other scope,
+     * A Passport token's scopes that its connection's approval named, only on the package MCP route the connection
+     * names (a tenant's connection also on the base path while it takes a tenant argument), plus its tenant grant. A token with no client or no connection, and every other scope,
      * grant nothing.
      *
      * @upstream A Passport token counts only on the MCP path its connection names.
@@ -107,7 +109,7 @@ final class TokenGrants implements ReadsTokenGrants
         }
 
         $connection = McpConnection::of($token, $actor);
-        $scopes = array_values(array_intersect((array) ($token->toArray()['oauth_scopes'] ?? []), [config('agentic-actions.abilities.read'), config('agentic-actions.abilities.write')], $connection === null ? [] : (array) $connection->scopes));
+        $scopes = array_values(array_intersect((array) ($token->toArray()['oauth_scopes'] ?? []), array_map(fn (Effect $effect): mixed => config("agentic-actions.abilities.{$effect->value}"), Effect::cases()), $connection === null ? [] : (array) $connection->scopes));
         $prefix = (string) config('agentic-actions.abilities.tenant');
         $model = config('agentic-actions.tenant.model');
 
@@ -115,7 +117,10 @@ final class TokenGrants implements ReadsTokenGrants
             $connection === null => [],
             $connection->tenant_type === null => $route->getName() === McpMount::ROUTE ? $scopes : [],
             $prefix === '' || ! is_string($model) || ! is_subclass_of($model, Model::class) || $connection->tenant_type !== (new $model)->getMorphClass() => [],
-            default => [...$scopes, $prefix.$connection->tenant_id],
+            // A tenant's connection counts on the tenant path, and on the base path while it takes a tenant argument,
+            // where it is narrowed to that tenant: both reach that tenant's actions alone.
+            $route->getName() === McpMount::TENANT_ROUTE || ($route->getName() === McpMount::ROUTE && TenantArgument::name() !== null) => [...$scopes, $prefix.$connection->tenant_id],
+            default => [],
         };
     }
 

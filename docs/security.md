@@ -64,7 +64,7 @@ These cover the MCP server the package mounts. See [MCP](mcp.md) for the recipe 
 
 - `actions:check` warns about routes on the MCP guard that check no ability, since an MCP token reaches them too.
 
-- An OAuth client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved, on this app's host, within the read and write scopes they approved. A token without a connection answers 401 with `invalid_token` on the package's MCP URLs, and one on any other route, or whose only scopes are `mcp:use`, `*` or scopes of the app's own, reaches nothing. A package consent never grants `mcp:use`, the scope of the app's other MCP servers.
+- An OAuth client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved, on this app's host, within the scopes they approved; a Destructive or External scope reaches only the actions that opted in with `#[Expose(mcp: 'confirm')]`, each call after it is confirmed. A token without a connection answers 401 with `invalid_token` on the package's MCP URLs, and one on any other route, or whose only scopes are `mcp:use`, `*` or scopes of the app's own, reaches nothing. A package consent never grants `mcp:use`, the scope of the app's other MCP servers.
 
 - An OAuth token is a Passport token and, like any, signs the person in on every route of a Passport guard. `actions:check` fails such a route that checks no scope while registration is open.
 
@@ -74,7 +74,7 @@ These cover the MCP server the package mounts. See [MCP](mcp.md) for the recipe 
 
 - Approving revokes every token, refresh token and unused code the client held for the person before, and the connection records the scopes the person approved: any token of that client and person reaches no more than the last screen they approved.
 
-- The package's MCP URLs take only S256 PKCE and only the path's scopes, from clients limited to the authorization code and refresh grants whose redirect addresses are plain ASCII with no backslash. The scopes it registers are read and write only.
+- The package's MCP URLs take only S256 PKCE and only the path's scopes, from clients limited to the authorization code and refresh grants whose redirect addresses are plain ASCII with no backslash. The scopes it registers are the four effects' abilities, and a path offers only those its actions need.
 
 - Revoking a connection stops new calls at once. Runs already queued keep the grants they captured, as for any token.
 
