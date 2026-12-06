@@ -13,7 +13,9 @@ use WeakMap;
 
 /**
  * One OAuth client a person connected to one of the package's MCP URLs: the base path, or one tenant's path, with the
- * scopes they approved there. A Passport token of that client and person counts only there, within those scopes.
+ * scopes they approved there. A Passport token of that client and person counts only there, within those scopes; a
+ * connection for one tenant counts on that tenant's path and, while the base path takes a tenant argument, on the base
+ * path, in that tenant alone.
  *
  * @api
  *

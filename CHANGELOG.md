@@ -21,7 +21,7 @@
 - **The reason a Destructive or External action stays off MCP** now reads "effect destructive: offered to MCP only with #[Expose(mcp: 'confirm')], which waits for the person on every call" (or `external`) in `actions:list`, `MisconfiguredExposure` and the manifest, instead of "MCP has no confirmation step".
 - **The MCP server's instructions** tell the client's model that an answer asking for the person's confirmation is not a refusal, in English and Arabic.
 - **The snapshot's `mcp` value is `"confirm"`** for an action MCP serves behind a confirmation, and stays `true` or `false` for every other action, so an existing snapshot is unchanged.
-- **An OAuth connection can approve the Destructive and External scopes** on a path that serves a confirmed action: the package registers all four effects' abilities as Passport scopes, a path offers only those its actions need, and a connection's token holds the ones the person approved. `actions:check` warns about a cache store that cannot hold MCP confirmations, as it does for agents'.
+- **An OAuth connection can approve the Destructive and External scopes** on a path that serves a confirmed action: the package registers all four effects' abilities as Passport scopes, a path offers only those its actions need, and a connection's token holds the ones the person approved. A connection that works in one tenant counts on that tenant's path and, while the base path takes a tenant argument, on the base path, in that tenant alone, whichever of the two it was approved on. `actions:check` warns about a cache store that cannot hold MCP confirmations, as it does for agents'.
 
 ### Upgrading
 
@@ -30,6 +30,8 @@
 - **A test that asserts the MCP server's whole `instructions` text**, or the old "MCP has no confirmation step" reason, takes the new sentences.
 - **A route of your own at the base path's URI that answers on every host keeps the package off it once `mcp.url` is set.** Bind that route to your app's host with `Route::domain()`, and `actions:check` passes.
 - **A Passport token with no package connection now answers 401 on the package's MCP URLs**, so a client that connected through another MCP server of the app, or without `resource`, signs in again and connects through the consent screen. A test that acts with `Passport::actingAs()` on those URLs creates a connection first ([testing OAuth](docs/mcp.md#testing-oauth)).
+- **Turning on `mcp.tenant_argument` widens existing base-path OAuth connections.** A connection approved on the base path before has no tenant, so it reaches every tenant the person may use, as "All my stores" does. Delete those rows from `agentic_mcp_connections` (or ask people to approve the client again) if they should choose.
+- **Passport's scope list gains `actions:destructive` and `actions:external`** when OAuth is on. They reach only confirmed MCP actions; a Passport client of your own that requests them gets nothing from the package elsewhere.
 - **Package consents no longer grant `mcp:use`.** Tokens issued before keep `mcp:use` until they expire or the person approves the client again. A client that needs another MCP server of the app signs in to that server for it.
 
 ## 0.9.0-beta.10 - 2026-11-13

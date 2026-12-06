@@ -497,7 +497,7 @@ When some modules are installed in one deployment and left out of another, give 
 
 ## A token reader for a JWT or API-key guard
 
-The default reader knows three credentials: Laravel's session (full access), Sanctum tokens (their abilities) and Passport tokens (their read and write scopes, on the MCP URL of their [OAuth connection](mcp.md#what-a-connection-reaches) only). Any other guard reads as having no abilities, so every action is not found for it. Bind your own `AgenticActions\Contracts\ReadsTokenGrants` to read its grants. A reader of your own replaces the one that keeps each OAuth connection to its URL and tenant, so `actions:check` fails while it is bound beside a Passport guard in `mcp.middleware`:
+The default reader knows three credentials: Laravel's session (full access), Sanctum tokens (their abilities) and Passport tokens (their approved scopes, on the MCP URLs of their [OAuth connection](mcp.md#what-a-connection-reaches) only). Any other guard reads as having no abilities, so every action is not found for it. Bind your own `AgenticActions\Contracts\ReadsTokenGrants` to read its grants. A reader of your own replaces the one that keeps each OAuth connection to its URL and tenant, so `actions:check` fails while it is bound beside a Passport guard in `mcp.middleware`:
 
 ```php
 <?php

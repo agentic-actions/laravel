@@ -58,13 +58,16 @@ it('runs a code once, and nothing for it replayed', function () {
         ->and(ConfirmDeletePost::$handled)->toBe([[$this->acme->id, 'Acme plan']]);
 });
 
-it('runs nothing for a code minted for another token, of another person or of the same one', function (bool $samePerson) {
+it('runs nothing for a code minted for another token, of another person or of the same one, and leaves it to that token', function (bool $samePerson) {
     $other = $samePerson ? $this->user : User::factory()->create();
     $this->acme->users()->syncWithoutDetaching([$other->id]);
-    $code = Confirming::code(Confirming::call('/mcp/t/acme', Confirming::token($other), 'confirm-delete-post', ['title' => 'Acme plan'])[0]);
+    $owner = Confirming::token($other);
+    $code = Confirming::code(Confirming::call('/mcp/t/acme', $owner, 'confirm-delete-post', ['title' => 'Acme plan'])[0]);
 
     expect(Confirming::call('/mcp/t/acme', $this->token, 'confirm-delete-post', ['title' => 'Acme plan', 'confirm' => $code]))->toBe([MCP_CONFIRM_INVALID, true])
-        ->and(ConfirmDeletePost::$handled)->toBe([]);
+        ->and(ConfirmDeletePost::$handled)->toBe([])
+        ->and(Confirming::call('/mcp/t/acme', $owner, 'confirm-delete-post', ['title' => 'Acme plan', 'confirm' => $code])[1])->toBeFalse()
+        ->and(ConfirmDeletePost::$handled)->toBe([[$this->acme->id, 'Acme plan']]);
 })->with([
     'another person' => [false],
     'the same person' => [true],

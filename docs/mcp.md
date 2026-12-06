@@ -129,7 +129,7 @@ The abilities are the ones HTTP uses, read through the same `ReadsTokenGrants` r
 | `actions:write` | Write actions |
 | `tenant:{key}` | only that tenant's path, by the tenant's primary key |
 
-Over MCP an ability counts only when the token lists it by name. `*` never counts, and a session grants nothing, so a Sanctum token made with `createToken()`'s default `['*']` lists no tools. `actions:destructive` and `actions:external` reach only the [confirmed actions](#confirmed-actions), each call after the person confirms it. Passport tokens are read by default, on the MCP URL of their [connection](#what-a-connection-reaches) only. A JWT or API-key guard works once you bind your own reader ([recipe](recipes.md#a-token-reader-for-a-jwt-or-api-key-guard)).
+Over MCP an ability counts only when the token lists it by name. `*` never counts, and a session grants nothing, so a Sanctum token made with `createToken()`'s default `['*']` lists no tools. `actions:destructive` and `actions:external` reach only the [confirmed actions](#confirmed-actions), each call after the person confirms it. Passport tokens are read by default, on the MCP URLs of their [connection](#what-a-connection-reaches) only. A JWT or API-key guard works once you bind your own reader ([recipe](recipes.md#a-token-reader-for-a-jwt-or-api-key-guard)).
 
 An MCP token authenticates on its guard everywhere, so it also reaches your other routes on that guard. `actions:check` warns about each one that checks no ability, such as the `GET api/user` route `install:api` adds. Give those routes `abilities:` middleware, or delete them.
 
@@ -139,7 +139,7 @@ An MCP token authenticates on its guard everywhere, so it also reaches your othe
 
 On the tenant path, the segment is resolved by the tenant model's route key, and every comparison uses the primary key.
 
-- A token bound with `tenant:{key}` reaches only that tenant's path, and nothing on the base path.
+- A token bound with `tenant:{key}` reaches only that tenant's path, and nothing on the base path unless it [takes a tenant argument](#one-url-for-every-tenant), where it works in that tenant alone.
 - The tenant path lists and runs only tenant-scoped actions, and the base path only the rest, so a bound token never reaches an account-level action. A client that needs both connects both URLs.
 - An unbound token reaches every tenant its person belongs to, one URL per tenant. Membership runs for each action, as on every surface.
 - An unknown tenant and a tenant the person does not belong to answer the same empty tool list, with the same instructions in the same language. A call to any tool there answers laravel/mcp's "Tool not found" error.
@@ -238,7 +238,7 @@ final class DeletePost extends Action
 The tool is listed for a token that names the effect's ability (`actions:destructive` or `actions:external`), keeps `destructiveHint`, adds `openWorldHint` for an External action, and takes one more argument, `confirm`, which the model leaves out. The person confirms the card agents show, built on the server from the validated input: `approvalReason()`'s sentence and `approvalSummary()`'s rows ([confirmations](copilot.md#confirmations)). `actions:check` holds a confirmed action to the same Summary row as one an agent is offered, and fails one whose own input has a field named `confirm`.
 
 - **A client that shows forms**, as in [Asking over MCP](#asking-over-mcp), gets an `InputRequiredResult` whose `elicitation/create` request holds an empty form and the card as its message. Accept runs the call once. Decline runs nothing, and the model reads that the person declined; cancel runs nothing either. The request state is single use: an accept sent again, or with another token, runs nothing and gets a fresh confirmation.
-- **Every other client** gets an error result on its first call: a sentence telling the model to ask the person, with a one-time code, and the card as data after a line of three dashes. When the person agrees, the model calls again with the same arguments and `confirm` set to the code. The code runs that call once, within `mcp.confirm_ttl` seconds (600 by default), for the same bearer token, person, tenant, action and arguments. A code sent with any other call runs nothing and is spent, and a wrong, expired or used code runs nothing; the answer says so without saying which.
+- **Every other client** gets an error result on its first call: a sentence telling the model to ask the person, with a one-time code, and the card as data after a line of three dashes. When the person agrees, the model calls again with the same arguments and `confirm` set to the code. The code runs that call once, within `mcp.confirm_ttl` seconds (600 by default), for the same bearer token, person, tenant, action and arguments. A code sent with any other call of the same token runs nothing and is spent, one sent with another token runs nothing, and a wrong, expired or used code runs nothing; the answer says so without saying which. A guard that reads its credential from anywhere but the `Authorization: Bearer` header binds the code to the person alone, as it binds a form's state.
 - A call that would be refused as it stands, such as one your rules or `authorize()` refuse, gets that refusal at once, with no confirmation.
 - On the base path in stores mode, every sentence, and the form's message, names the store.
 - Codes and request states are single-use claims in your cache store, as agents' confirmations are, so use a database, redis, memcached or dynamodb store every server shares; `actions:check` warns otherwise.
@@ -471,7 +471,7 @@ Write the header with no space after the colon and keep the value in `env`, as a
 
 ## Connect Claude, ChatGPT and other remote clients (OAuth)
 
-A Claude custom connector, ChatGPT and other remote clients connect from their provider's cloud and sign in with OAuth 2.1: they learn from your app how to sign in, register themselves, send the person to your app to approve, and use the token they get back. There is no field for a pasted token. The package does this on [Laravel Passport](https://laravel.com/docs/passport): Passport is the OAuth server, laravel/mcp's `Mcp::oauthRoutes()` publishes discovery and registration, and the package publishes each MCP path's scopes, shows the consent screen and binds each connection to the one URL the person approved.
+A Claude custom connector, ChatGPT and other remote clients connect from their provider's cloud and sign in with OAuth 2.1: they learn from your app how to sign in, register themselves, send the person to your app to approve, and use the token they get back. There is no field for a pasted token. The package does this on [Laravel Passport](https://laravel.com/docs/passport): Passport is the OAuth server, laravel/mcp's `Mcp::oauthRoutes()` publishes discovery and registration, and the package publishes each MCP path's scopes, shows the consent screen and binds each connection to the URL the person approved and the tenant it works in.
 
 It is optional. Nothing changes until a Passport guard is named in `agentic-actions.mcp.middleware`, even in an app that already runs Passport for other clients.
 
@@ -548,7 +548,7 @@ Three files are edited by hand: `config/auth.php`, `config/agentic-actions.php` 
 
 6. `php artisan actions:install --mcp` publishes and runs the `agentic_mcp_connections` migration, then prints the steps still missing.
 7. `php artisan actions:check` passes the OAuth row.
-8. In Claude: Settings, Connectors, "Add custom connector", with the URL `https://example.com/mcp/actions`, or a tenant's URL such as `https://example.com/mcp/t/acme`, then Connect. The person signs in, reads "Connect Claude to Blog?", sees `claude.ai`, the tenant when there is one (Acme), and the two abilities, and chooses Allow. Claude lists the URL's Read and Write actions as tools.
+8. In Claude: Settings, Connectors, "Add custom connector", with the URL `https://example.com/mcp/actions`, or a tenant's URL such as `https://example.com/mcp/t/acme`, then Connect. The person signs in, reads "Connect Claude to Blog?", sees `claude.ai`, the tenant when there is one (Acme), and the abilities the URL offers (Read and Write, plus Destructive or External while the URL serves a [confirmed action](#confirmed-actions)), and chooses Allow. Claude lists the actions those abilities reach as tools.
 
 Each path answers discovery on its own: a request without a token gets a 401 whose `WWW-Authenticate` header names the path's metadata and scopes, and that metadata lists the scopes the path's actions need, `actions:read` and `actions:write` when it serves both. Clients ask for exactly those.
 
@@ -576,9 +576,9 @@ The package refuses, with one and the same 403 page, an unknown tenant or one th
 
 ### What a connection reaches
 
-- The client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved (the base path or one tenant's path), within the abilities they approved. A Destructive or External ability reaches only confirmed actions, each call after it is confirmed, and never an action without `mcp: 'confirm'`.
+- The client's token reaches no action except, through the package's MCP server, on the MCP URL the person approved (the base path or one tenant's path), within the abilities they approved. A connection that works in one tenant, approved on its path or by picking it on the base path's screen, works on that tenant's path and, while the base path takes a tenant argument, on the base path, in that tenant alone either way; both reach the same tenant's actions. A connection for every tenant works on the base path only. A Destructive or External ability reaches only confirmed actions, each call after it is confirmed, and never an action without `mcp: 'confirm'`.
 - It is a Passport token. Like any Passport token, it signs the person in on every route of a Passport guard, so your own `auth:api` routes check a scope (`scope:…` or `scopes:…` middleware) or leave that guard. `actions:check` fails an unscoped one while registration is open.
-- One URL per client and person. Approving the same client for another URL moves the connection there, and every token and code it held for the earlier URL stops working.
+- One connection per client and person. Approving the same client for another URL or tenant moves the connection there, and every token and code it held for the earlier URL stops working.
 - Approving revokes every token, refresh token and unused code the client held for the person before, so the connection's tokens all come from that approval.
 - An authorization without `resource`, or naming a URL on another host, connects nothing, and its token reaches no action. Every client the package targets sends `resource`.
 - On the package's MCP URLs, a Passport token whose client the person never connected through this screen, such as one an older MCP server of the app issued, answers 401 with `error="invalid_token"` and the path's `resource_metadata`, so the client signs in again and connects. Sanctum tokens, and Passport tokens of a connected client, are unaffected.
@@ -589,7 +589,7 @@ The package refuses, with one and the same 403 page, an unknown tenant or one th
 
 The switch is the Passport guard in `mcp.middleware`; before it, nothing changes. After it:
 
-- Passport's scope list gains `actions:read` and `actions:write`, with your own entries and descriptions kept.
+- Passport's scope list gains the four effects' abilities, `actions:read`, `actions:write`, `actions:destructive` and `actions:external`, with your own entries and descriptions kept. A connection reaches a Destructive or External action only when it is confirmed over MCP; a Passport client of your own that requests those scopes gets nothing from the package on your other routes.
 - The package's consent view becomes the default only when the app has set none.
 - Every `auth:api` route without a scope check fails the Token routes row of `actions:check`.
 - The token lifetimes of [Harden](#harden-the-oauth-setup) step 1 are Passport's, so they apply to every Passport client of the app.

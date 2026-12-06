@@ -173,3 +173,13 @@ it('narrows a tenant path\'s connection to its tenant on the base path, and gran
 
     expect($this->flow->tools($token, '/mcp'))->toBe([]);
 });
+
+it('lets a base-path connection picked for one store work on that store\'s path, and on no other store\'s', function () {
+    $token = $this->flow->connect($this->alice, 'http://localhost/mcp', 'actions:read', ['tenant' => (string) $this->globex->id]);
+
+    $globex = $this->flow->mcp($token, '/mcp/t/globex', 'tools/call', ['name' => 'store-posts', 'arguments' => (object) []])->assertOk();
+
+    expect($this->flow->tools($token, '/mcp/t/globex'))->toBe(['store-posts'])
+        ->and($globex->json('result.content.0.text'))->toBe("Found.\n---\n".json_encode(['titles' => ['Globex plan']]))
+        ->and($this->flow->tools($token, '/mcp/t/acme'))->toBe([]);
+});
