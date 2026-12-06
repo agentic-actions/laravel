@@ -53,12 +53,16 @@ use Tests\Fixtures\Deferred\OwnGroupAgent;
 use Tests\Fixtures\Discovery\Deferring\DeferringDesk;
 use Tests\Fixtures\Discovery\Deferring\SearchDesk;
 use Tests\Fixtures\Discovery\Toolsets\SupportNote;
+use Tests\Fixtures\Hints\AdditiveDelete;
+use Tests\Fixtures\Hints\AdditiveInvite;
+use Tests\Fixtures\Hints\AdditiveRead;
 use Tests\Fixtures\Initialize\InitializesWithoutMethod;
 use Tests\Fixtures\Initialize\InitializingDataset;
 use Tests\Fixtures\Initialize\InitializingWrite;
 use Tests\Fixtures\Initialize\OwnInitialize;
 use Tests\Fixtures\Initialize\OwnInitializeOnWrite;
 use Tests\Fixtures\Initialize\ShowShareLink;
+use Tests\Fixtures\Mcp\Extra\McpAddPost;
 use Tests\Fixtures\Misconfigured\NoAuthorize;
 use Tests\Fixtures\Misconfigured\UndeclaredEffect;
 use Tests\Fixtures\Misconfigured\WebWithAgentSchema;
@@ -714,6 +718,17 @@ describe('other rows', function () {
         'an action' => [[CreateNote::class]],
         'agents that defer toolsets' => [[CreateNote::class, DeferringDesk::class, SearchDesk::class]],
     ]);
+});
+
+describe('the effect row', function () {
+    it('fails $additive on any effect but Write, and passes it on a Write', function () {
+        // In the scan's order, by action name.
+        expect(inRow(findingsFor([McpAddPost::class, AdditiveRead::class, AdditiveDelete::class, AdditiveInvite::class]), 'Effect'))->toBe([
+            ['fail', 'Effect', AdditiveDelete::class.': $additive is set, but its effect is destructive, and only a Write can be additive: it tells MCP clients that the action only creates, adds or duplicates. Remove $additive.'],
+            ['fail', 'Effect', AdditiveInvite::class.': $additive is set, but its effect is external, and only a Write can be additive: it tells MCP clients that the action only creates, adds or duplicates. Remove $additive.'],
+            ['fail', 'Effect', AdditiveRead::class.': $additive is set, but its effect is read, and only a Write can be additive: it tells MCP clients that the action only creates, adds or duplicates. Remove $additive.'],
+        ]);
+    });
 });
 
 describe('the initialize row', function () {

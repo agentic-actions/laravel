@@ -16,6 +16,9 @@ An action declares facts as properties and behaviour as methods.
 | `$guests` | Lets a model-driven call run without a signed-in person, for a public support bot. Generated routes still need a user. |
 | `$followLink` | After an agent's successful call, the open page visits `redirectTo()`'s URL when it is on this site. Only for a `redirectTo()` built from the saved record. See [the copilot](copilot.md). |
 | `$idempotent` | A hint only, sent to MCP clients as `idempotentHint`. What a replay means stays your business. |
+| `$additive` | A hint only, for a Write that only creates, adds or duplicates: MCP clients get `destructiveHint: false`. Never set it on a Write that replaces, reorders or removes. `actions:check` fails it on any other effect. See [MCP](mcp.md#what-a-client-sees). |
+| `$openWorld` | A hint only, sent to MCP clients as `openWorldHint`: set it on an action that sends email or calls a third party. An External action always sends it. |
+| `$title` | The title MCP clients show for the tool. Null means the name as a headline: `create-post` is "Create Post". |
 | `$errorBag` | The error bag browser visits receive. A Laravel 13 `#[ErrorBag]` attribute on the class wins. |
 | `$validationMessagesToModel` | Sends validation messages, and not only the failing keys, to a model when the action raises a `ValidationException` itself. |
 | `$askForMissing` | A Read or Write action asks the person, in a form in the chat, for the fields a model's call left out or got wrong, instead of refusing the call. See [asking the person](asking.md). |

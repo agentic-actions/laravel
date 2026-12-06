@@ -17,14 +17,16 @@ One tool per action whose `#[Expose]` allows MCP. MCP follows the rules agents f
 
 A tool is named as the action (`create-post`), with its description and the input agents are offered: `agentSchema()` when the action has one, otherwise `schema()`, with the fields `requiredForAgents()` names required, minus the keys the call fixes. Keys the [forbidden-key rules](security.md) hide are never offered, and an action that would offer one is not listed. Arguments are cut to the advertised schema before anything reads them, and `agentSchema()` input goes through `fromAgent()`, exactly as for an agent.
 
-The list comes in pages of 15 tools, and clients follow the cursor. Each tool carries hints for the client. They describe the action; the pipeline is still the gate.
+The list comes in pages of 15 tools, and clients follow the cursor. Each tool carries a title, `$title` or the name as a headline (`create-post` is "Create Post"), and hints for the client. They describe the action; the pipeline is still the gate.
 
 | Effect | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| Read | true | not sent | `$idempotent` | false |
-| Write | false | true | `$idempotent` | false |
+| Read | true | not sent | `$idempotent` | `$openWorld` |
+| Write | false | true, or false with `$additive` | `$idempotent` | `$openWorld` |
+| Destructive | false | true | `$idempotent` | `$openWorld` |
+| External | false | true | `$idempotent` | true |
 
-A Write carries `destructiveHint`, since a write may overwrite something, so a client that asks before destructive calls asks before each write. A Read whose `initialize()` adds its missing rows carries the Read's hints: those rows are its own state, never a change the caller asks for ([a Read that creates its own state](concepts.md#a-read-that-creates-its-own-state)), and a token with only `actions:read` may cause them.
+A Write carries `destructiveHint`, since a write may overwrite something, so a client that asks before destructive calls asks before each write. Set `$additive` on a Write that only creates, adds or duplicates, such as `create-post`, so the client knows it destroys nothing; never on one that replaces, reorders or removes, such as `update-post`. `actions:check` fails `$additive` on any effect but Write. Set `$openWorld` on an action that sends email or calls a third party. A Read whose `initialize()` adds its missing rows carries the Read's hints: those rows are its own state, never a change the caller asks for ([a Read that creates its own state](concepts.md#a-read-that-creates-its-own-state)), and a token with only `actions:read` may cause them.
 
 ### What a call answers
 
