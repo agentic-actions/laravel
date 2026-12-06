@@ -2,6 +2,7 @@
 
 use AgenticActions\Console\Checks;
 use AgenticActions\Console\Finding;
+use AgenticActions\Contracts\ListsTenants;
 use AgenticActions\Discovery\ActionRegistry;
 use AgenticActions\Discovery\Snapshot;
 use AgenticActions\Exposure\ClassExposure;
@@ -19,8 +20,14 @@ use Tests\Fixtures\Actions\TeamNote;
 use Tests\Fixtures\Checks\McpAccount;
 use Tests\Fixtures\Checks\McpNamed;
 use Tests\Fixtures\Checks\McpRoutes;
+use Tests\Fixtures\Checks\Stores\ListStores;
+use Tests\Fixtures\Checks\Stores\StoreInSchema;
 use Tests\Fixtures\Checks\TenantKeyInSchema;
 use Tests\Fixtures\Install\PassportUser;
+use Tests\Fixtures\Mcp\Stores\AccountName;
+use Tests\Fixtures\Mcp\Stores\StoreDirectory;
+use Tests\Fixtures\Mcp\Stores\StorePosts;
+use Workbench\App\Models\Team;
 use Workbench\App\Models\User;
 
 /*
@@ -370,4 +377,38 @@ it('reports nothing about MCP when no action allows it', function () {
     config(['agentic-actions.mcp.middleware' => ['auth:web']]);
 
     expect(mcpFindings([PlainNote::class, TenantKeyInSchema::class], 'MCP guard', 'MCP route', 'Token routes'))->toBe([]);
+});
+
+describe('the tenant argument', function () {
+    beforeEach(function () {
+        config(['agentic-actions.tenant.model' => Team::class, 'agentic-actions.mcp.tenant_argument' => 'store', 'agentic-actions.tenant.directory' => StoreDirectory::class]);
+    });
+
+    it('passes a tenant model, a directory, and actions that leave the argument and the list tool free', function () {
+        expect(mcpFindings([StorePosts::class, AccountName::class], 'MCP tenant argument'))->toBe([]);
+    });
+
+    it('fails an argument without a tenant model, a directory, or a directory that lists tenants', function (array $config, string $message) {
+        config($config);
+
+        expect(mcpFindings([StorePosts::class], 'MCP tenant argument'))->toBe([['fail', 'MCP tenant argument', $message]]);
+    })->with([
+        'a name a schema cannot take' => [['agentic-actions.mcp.tenant_argument' => 'Store Name'], 'agentic-actions.mcp.tenant_argument must be a lowercase name of letters, digits and underscores, such as store.'],
+        'no tenant model' => [['agentic-actions.tenant.model' => null], 'agentic-actions.mcp.tenant_argument [store] is set, but agentic-actions.tenant.model is null, so no action is tenant-scoped. Set the tenant model, or remove the argument.'],
+        'no directory' => [['agentic-actions.tenant.directory' => null], 'agentic-actions.mcp.tenant_argument [store] is set, but agentic-actions.tenant.directory is null, so the base MCP path cannot list a person\'s tenants and serves no tenant-scoped action. Name a class that implements '.ListsTenants::class.'.'],
+        'a directory that lists nothing' => [['agentic-actions.tenant.directory' => StorePosts::class], 'agentic-actions.tenant.directory ['.StorePosts::class.'] must be a class that implements '.ListsTenants::class.'.'],
+    ]);
+
+    it('fails an action named like the list tool, and a tenant-scoped one with a field named like the argument', function () {
+        expect(mcpFindings([StorePosts::class, ListStores::class, StoreInSchema::class], 'MCP tenant argument'))->toBe([
+            ['fail', 'MCP tenant argument', ListStores::class.' is named [list-stores], the tool the base MCP path lists the tenants with, so MCP clients reach only one of them. Rename the action, or the argument.'],
+            ['fail', 'MCP tenant argument', StoreInSchema::class.' has an input field [store], the name the base MCP path gives the tenant argument, so it is not available there. Rename the field, or the argument.'],
+        ]);
+    });
+
+    it('reads nothing while the argument is unset', function () {
+        config(['agentic-actions.mcp.tenant_argument' => null]);
+
+        expect(mcpFindings([StorePosts::class, ListStores::class, StoreInSchema::class], 'MCP tenant argument'))->toBe([]);
+    });
 });

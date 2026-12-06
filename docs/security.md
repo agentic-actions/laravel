@@ -58,6 +58,8 @@ These cover the MCP server the package mounts. See [MCP](mcp.md) for the recipe 
 
 - The MCP mount never replaces a route, and `actions:check` fails when a route at `mcp.path` or `mcp.tenant_path` is not the package's.
 
+- With `mcp.tenant_argument` set, the base path runs a tenant-scoped action only in a tenant the app's directory lists for that person, that is an instance of `tenant.model` the person passes membership for, and that the directory marks available, read again on every request; then membership, abilities, `authorize()` and validation run in that tenant as on the tenant path. A value that could name two tenants is refused as ambiguous rather than ranked. A token with a `tenant:{key}` grant runs only in that tenant and never searches the directory by a call's value; one with two tenant grants runs nowhere. A Sanctum token with no tenant grant reaches no tenant there unless `mcp.sanctum_all_tenants` is on. Every sentence a call answers names the tenant it ran in, and the list of tenants is answered only to a token with the Read ability.
+
 - Every MCP request counts against a per-minute budget per person, whatever token or tenant path it uses.
 
 - `actions:check` warns about routes on the MCP guard that check no ability, since an MCP token reaches them too.

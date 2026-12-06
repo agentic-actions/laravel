@@ -60,7 +60,7 @@ A call fires `ActionCompleted`, `ActionRefused` or `ActionFailed` with `surface:
 
 | Setting | Default | Serves |
 |---|---|---|
-| `mcp.path` | `mcp/actions` | actions that are not tenant-scoped, or every MCP action when `tenant.model` is null |
+| `mcp.path` | `mcp/actions` | actions that are not tenant-scoped, or every MCP action when `tenant.model` is null; with `mcp.tenant_argument`, the tenant-scoped ones too ([one URL for every tenant](#one-url-for-every-tenant)) |
 | `mcp.tenant_path` | null | tenant-scoped actions, for example `mcp/t/{team}`; it must contain `{` + `tenant.parameter` + `}`, here `'parameter' => 'team'` |
 
 A path is mounted when MCP is on (`surfaces.mcp`), `mcp.middleware` names a guard `auth.guards` defines, the path is set, and at least one action of its kind allows MCP. A fresh app without a token guard mounts nothing. `actions:list` shows where each action is served, or why it is not:
@@ -143,6 +143,62 @@ On the tenant path, the segment is resolved by the tenant model's route key, and
 - The tenant path lists and runs only tenant-scoped actions, and the base path only the rest, so a bound token never reaches an account-level action. A client that needs both connects both URLs.
 - An unbound token reaches every tenant its person belongs to, one URL per tenant. Membership runs for each action, as on every surface.
 - An unknown tenant and a tenant the person does not belong to answer the same empty tool list, with the same instructions in the same language. A call to any tool there answers laravel/mcp's "Tool not found" error.
+
+### One URL for every tenant
+
+A client such as Claude takes one URL per connector, so a person with several tenants would add one connector each. Set `mcp.tenant_argument` and a tenant directory, and the base path serves the tenant-scoped actions too, each with one more argument naming the tenant:
+
+```php
+'tenant' => [
+    'model' => App\Models\Team::class,
+    'directory' => App\Mcp\TeamDirectory::class,
+    // ...
+],
+'mcp' => [
+    'path' => 'mcp',
+    'tenant_argument' => 'store',
+    // ...
+],
+```
+
+The directory says which tenants a person may use there, and how each one reads:
+
+```php
+use AgenticActions\Contracts\ListsTenants;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Model;
+
+final class TeamDirectory implements ListsTenants
+{
+    public function tenants(Authenticatable $person): iterable
+    {
+        return $person->teams()->orderBy('name')->get();
+    }
+
+    public function describe(Model $tenant, Authenticatable $person): array
+    {
+        return [
+            'name' => $tenant->name,
+            'handle' => $tenant->slug.'.example.com', // unique across the app
+            'aliases' => [$tenant->slug],
+            'details' => ['role' => $tenant->pivot->role],
+            'available' => ! $tenant->suspended,
+            'reason' => $tenant->suspended ? __('This store is suspended.') : null,
+        ];
+    }
+}
+```
+
+- **The argument.** Every tenant-scoped tool takes `store` (your argument's name), optional and described the same way for everyone. With exactly one available tenant the server fills it in. With several and none named, the call answers a question listing them (up to ten, then pointing at the list tool), so the model asks the person and calls again. There is no remembered current tenant: each call names its own.
+- **Matching.** A value names a tenant by its name, handle, alias or primary key, exactly or by a prefix of the name, handle or an alias, after the same cleaning on both sides: case, extra spaces, an address's scheme, path, `www.` and trailing dot, and the Arabic tatweel, short vowels and hamza forms of alef. A value that names two tenants in any of those ways answers which one, listing both by address, so one tenant's name never reaches another's address.
+- **The list tool.** `list-stores` (`list-` and the argument's plural) lists the tenants a connection may use, each with its name, address, details and whether it is available now, for a token with the Read ability. An action named like it, or a tenant-scoped action with an input field named like the argument, fails the MCP tenant argument row of `actions:check`.
+- **Every call is checked again.** The directory is read once per request, and each call runs membership, the token's abilities, `authorize()` and validation in the tenant it names, as on the tenant path. A person removed from a tenant, or a tenant the directory marks unavailable, stops working on the next call, with the directory's `reason` when it gives one. The directory's tenants are kept only when they are instances of `tenant.model` the person passes membership for, so a tenant listed by mistake is never reachable.
+- **Every result names the tenant.** Each sentence a call answers starts with the tenant it ran in, such as `In "Acme": Added "Launch".`, and so does a form's message, its decline and every refusal.
+- **A narrowed connection.** A token with a `tenant:{key}` grant works only in that tenant: the argument may be left out or name it, any other value answers that the connection works only there, and the directory is never searched by the value a call sends. The list tool shows that tenant alone. A token with two tenant grants, or whose tenant left the directory, reaches none.
+- **Which tokens reach every tenant.** An OAuth connection approved for all tenants does. A Sanctum token with no tenant grant reaches none on the base path, unless you set `mcp.sanctum_all_tenants` to true.
+- **Listing.** `tools/list` answers every tool in one page: the account-level actions, the list tool, and each tenant-scoped action any available tenant allows, checked per tenant up to `mcp.list_tenants_limit` (10) tenants; past it, tools are listed from the abilities alone and each call still runs the whole pipeline. `ping`, `initialize` and `prompts/list` never read the directory.
+- **The tenant path is unchanged.** `/mcp/t/{team}` keeps working as before, and a `store` argument sent there is ignored.
+- **Queued runs.** A queued action keeps the grants its token had when it was dispatched, as on every surface, so revoking a token does not stop runs already queued.
 
 ## Asking over MCP
 

@@ -7,6 +7,7 @@ use AgenticActions\ActionContext;
 use AgenticActions\Ai\Concerns\InteractsWithActions;
 use AgenticActions\Ai\ConfirmingAgents;
 use AgenticActions\Attributes\Expose;
+use AgenticActions\Contracts\ListsTenants;
 use AgenticActions\Contracts\ProposesCalls;
 use AgenticActions\Contracts\ReadsTokenGrants;
 use AgenticActions\Datasets\Dataset;
@@ -23,6 +24,7 @@ use AgenticActions\Feed\ChangesController;
 use AgenticActions\Http\ActionRequest;
 use AgenticActions\Http\RestRegistrar;
 use AgenticActions\Mcp\McpMount;
+use AgenticActions\Mcp\TenantArgument;
 use AgenticActions\MissingContext;
 use AgenticActions\OAuth\Discovery;
 use AgenticActions\OAuth\McpConnection;
@@ -183,6 +185,7 @@ final class Checks
             ...$this->httpOnly($subjects),
             ...$this->abilities(),
             ...$this->mcp($subjects, $routes),
+            ...$this->tenantArgument($subjects),
             ...$this->oauth($subjects),
             ...$this->cacheStore($subjects),
             ...$this->tables($scan, $subjects),
@@ -1743,6 +1746,63 @@ final class Checks
         }
 
         return [...$findings, ...$this->tokenRoutes($routes)];
+    }
+
+    /**
+     * MCP tenant argument, while mcp.tenant_argument is set: the tenant model and a directory that lists tenants, a
+     * name a JSON schema property and the list tool can take, and no action that already uses either.
+     *
+     * @param  list<Subject>  $subjects
+     * @return list<Finding>
+     */
+    private function tenantArgument(array $subjects): array
+    {
+        $name = config('agentic-actions.mcp.tenant_argument');
+
+        if ($name === null || $name === '') {
+            return [];
+        }
+
+        if (! is_string($name) || preg_match('/^[a-z][a-z0-9_]*$/', $name) !== 1) {
+            return [self::fail('MCP tenant argument', 'agentic-actions.mcp.tenant_argument must be a lowercase name of letters, digits and underscores, such as store.')];
+        }
+
+        $directory = config('agentic-actions.tenant.directory');
+
+        if (config('agentic-actions.tenant.model') === null) {
+            return [self::fail('MCP tenant argument', "agentic-actions.mcp.tenant_argument [{$name}] is set, but agentic-actions.tenant.model is null, so no action is tenant-scoped. Set the tenant model, or remove the argument.")];
+        }
+
+        if (! is_string($directory) || $directory === '') {
+            return [self::fail('MCP tenant argument', "agentic-actions.mcp.tenant_argument [{$name}] is set, but agentic-actions.tenant.directory is null, so the base MCP path cannot list a person's tenants and serves no tenant-scoped action. Name a class that implements ".ListsTenants::class.'.')];
+        }
+
+        if (! class_exists($directory) || ! is_subclass_of($directory, ListsTenants::class)) {
+            return [self::fail('MCP tenant argument', "agentic-actions.tenant.directory [{$directory}] must be a class that implements ".ListsTenants::class.'.')];
+        }
+
+        $findings = [];
+        $list = TenantArgument::listTool();
+
+        foreach ($subjects as $subject) {
+            $entry = $subject['entry'];
+
+            if (! $entry->allows(Surface::Mcp)) {
+                continue;
+            }
+
+            if ($entry->name === $list) {
+                $findings[] = self::fail('MCP tenant argument', "{$entry->class} is named [{$list}], the tool the base MCP path lists the tenants with, so MCP clients reach only one of them. Rename the action, or the argument.");
+            }
+
+            $properties = (array) (rescue(fn (): array => $this->advertisedNode($subject['action']), [], false)['properties'] ?? []);
+
+            if ($entry->tenantScoped && array_key_exists($name, $properties)) {
+                $findings[] = self::fail('MCP tenant argument', "{$entry->class} has an input field [{$name}], the name the base MCP path gives the tenant argument, so it is not available there. Rename the field, or the argument.");
+            }
+        }
+
+        return $findings;
     }
 
     /**

@@ -199,10 +199,10 @@ return [
     | "url" (an absolute origin such as https://mcp.example.com) binds the
     | base path to that host. "tenant_argument" (such as "store") makes the
     | base path serve tenant-scoped actions too, each taking that argument,
-    | from the stores tenant.directory lists; null keeps the base path for
-    | the rest. Past "list_tenants_limit" stores, tools/list stops checking
-    | each store. "sanctum_all_tenants" lets a Sanctum token with no tenant
-    | grant use every store there. "never" names actions MCP never serves,
+    | in the tenants tenant.directory lists; null keeps the base path for
+    | the rest. Past "list_tenants_limit" tenants, tools/list stops checking
+    | each tenant. "sanctum_all_tenants" lets a Sanctum token with no tenant
+    | grant use every tenant there. "never" names actions MCP never serves,
     | and actions:check fails for each that asks. A Destructive or External
     | action asks MCP with #[Expose(mcp: 'confirm')]: each call waits for the
     | person, and its code lasts "confirm_ttl" seconds.
