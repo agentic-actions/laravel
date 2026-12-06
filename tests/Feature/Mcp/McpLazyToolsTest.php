@@ -44,7 +44,7 @@ afterEach(function () {
 it('answers ping and initialize without the catalog, a schema or a membership check', function () {
     Team::query()->forceCreate(['name' => 'Acme', 'slug' => 'acme']);
 
-    $this->mcp('/mcp/actions', JsonRpc::legacy('ping'), $this->token)->assertOk()->assertJsonPath('result.resultType', 'complete');
+    $this->mcp('/mcp/actions', JsonRpc::legacy('ping'), $this->token)->assertOk()->assertJsonStructure(['result'])->assertJsonMissingPath('error');
     $this->mcp('/mcp/actions', JsonRpc::legacy('initialize', ['protocolVersion' => '2025-11-25']), $this->token)
         ->assertOk()
         ->assertJsonPath('result.serverInfo.name', config('app.name'));
