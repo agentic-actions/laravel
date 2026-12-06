@@ -74,6 +74,25 @@ The package mounts after every other route and never replaces one. When a route 
 
 `mcp.tenant_pattern` constrains the tenant segment. Left null, it is digits when the tenant model's route key is its incrementing primary key, so `abc` or `007` is a 404 before anything runs, and no pattern otherwise, so a slug works.
 
+### The base path on its own host
+
+To serve the base path on a host of its own, such as `https://mcp.example.com/mcp`, while the app, its sign-in and Passport stay on `https://example.com`, set `mcp.url` to that origin, or `AGENTIC_ACTIONS_MCP_URL` in `.env`:
+
+```php
+'mcp' => [
+    'path' => 'mcp',
+    'url' => env('AGENTIC_ACTIONS_MCP_URL'), // https://mcp.example.com
+    // ...
+],
+```
+
+- The base path is bound to that host (`Route::domain()`): it answers there only, and `actions:list` shows `POST mcp.example.com/mcp`. The tenant path is not bound, so it answers on every host.
+- `mcp.url` is an origin: a scheme (`http` or `https`) and a host, with an optional port, and no path, query or fragment. Anything else mounts nothing at the base path and fails the MCP URL row of `actions:check`; plain `http` warns outside the `local` and `testing` environments.
+- A route's host never holds a port, so the base path answers on that host at any port. A client's URL, and the `resource` it signs in for, starts with the origin exactly as `mcp.url` writes it.
+- A route of your own at the same URI must be bound to your app's host: `Route::domain('example.com')->get('mcp', …)`. A route that answers on every host is matched first, so it holds the path on the MCP host too: the package leaves the path alone, and `actions:check` fails naming that route. A route bound to another host does not hold it.
+- With OAuth, people approve on the app's host: an authorization there whose `resource` is `https://mcp.example.com/mcp` connects the base path. Set `'authorization_server' => 'https://example.com'` in `config/mcp.php`, so the path's metadata names the app as its authorization server instead of the host it was asked on.
+- The host is fixed when the routes are cached: after changing `mcp.url`, run `php artisan route:cache` again.
+
 ## Tokens and abilities
 
 `mcp.middleware` defaults to `['auth:sanctum', 'throttle:agentic-actions-mcp']`. Any configured guard that is not a session guard works; `actions:check` fails when an MCP guard uses the session driver, and warns when a Sanctum or Passport guard's user model uses neither Sanctum's nor Passport's `HasApiTokens`, since no token then signs anyone in. A request that accepts JSON, as every MCP client's does, and has no valid credential is answered 401 with a `WWW-Authenticate: Bearer` header, and never reaches the server.

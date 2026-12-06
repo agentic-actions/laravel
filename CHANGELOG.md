@@ -5,10 +5,17 @@
 ### Added
 
 - **MCP tool titles and two more hints.** `$title` sets the title MCP clients show (the name as a headline when null); `$additive` tells them a Write that only creates, adds or duplicates destroys nothing (`destructiveHint: false`), and `actions:check` fails it on any other effect; `$openWorld` sends `openWorldHint` for an action that sends email or calls a third party, which an External action always sends ([MCP](docs/mcp.md#what-a-client-sees)).
+- **The base MCP path on its own host (`mcp.url`).** Set `mcp.url` (or `AGENTIC_ACTIONS_MCP_URL`) to an origin such as `https://mcp.example.com`, and the base path answers on that host only, while the app, its sign-in, Passport and the tenant path stay where they are. An OAuth authorization on the app's host whose `resource` is the base path on that host connects it. A value that is not an absolute http(s) origin mounts nothing at the base path and fails the new MCP URL row of `actions:check`, which also warns for plain http outside the local and testing environments ([its own host](docs/mcp.md#the-base-path-on-its-own-host)).
+
+### Changed
+
+- **The mount reads a route's host.** For a base path bound to `mcp.url`, a route at its URI holds it only when it answers on that host: bound to it, or to no host at all. A route bound to another host no longer keeps the package off the path. With `mcp.url` unset, any route at the URI still holds it, whatever its host.
+- **`actions:check` names the route that holds the base path on its host**, and says to bind it to the app's host with `Route::domain()` or move it. `actions:list` shows the host the base path is bound to.
 
 ### Upgrading
 
 - **`$title`, `$additive` and `$openWorld` are now properties of `Action`.** An action that declares one of them for its own use, such as `private ?string $title` holding state, fails to load (PHP refuses a narrower visibility or another type), and a `protected ?string $title` with a value becomes the tool's MCP title. Rename such a property.
+- **A route of your own at the base path's URI that answers on every host keeps the package off it once `mcp.url` is set.** Bind that route to your app's host with `Route::domain()`, and `actions:check` passes.
 
 ## 0.9.0-beta.10 - 2026-11-13
 

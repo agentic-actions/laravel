@@ -72,6 +72,19 @@ it('lists the base tools with a base-path connection, and nothing on a tenant pa
         ->and($this->flow->tools($token, '/mcp/t/acme'))->toBe([]);
 });
 
+it('records a base-path connection approved on the app\'s host for the base path on its own host', function () {
+    $this->useOAuth(Flow::teams(['agentic-actions.mcp.url' => 'https://mcp.example.com', 'agentic-actions.mcp.path' => 'mcp']));
+    $alice = User::factory()->create();
+    $flow = new Flow($this);
+
+    $token = $flow->connect($alice, 'https://mcp.example.com/mcp', 'actions:read');
+
+    expect(McpConnection::for($alice)->sole())
+        ->client_id->toBe($flow->client)
+        ->tenant_id->toBeNull()
+        ->and($flow->tools($token, 'https://mcp.example.com/mcp'))->toBe(['list-my-posts']);
+});
+
 it('records nothing without a resource, shows no tenant, and its token lists nothing', function () {
     $this->flow->register();
     $this->flow->authorize($this->alice, null)->assertOk()->assertDontSee('Only in');

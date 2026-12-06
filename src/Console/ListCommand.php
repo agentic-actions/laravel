@@ -162,7 +162,7 @@ final class ListCommand extends Command
         $route = $this->laravel->make(Router::class)->getRoutes()->getByName($tenantScoped ? McpMount::TENANT_ROUTE : McpMount::ROUTE);
 
         if ($route?->getAction(McpMount::MARK) === true) {
-            return 'open  POST '.$route->uri();
+            return 'open  POST '.($route->getDomain() === null ? '' : $route->getDomain().'/').$route->uri();
         }
 
         return 'open, not mounted: '.(McpMount::unmounted($tenantScoped) ?? 'the path belongs to another route');
