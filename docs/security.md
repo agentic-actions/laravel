@@ -62,7 +62,7 @@ These cover the MCP server the package mounts. See [MCP](mcp.md) for the recipe 
 
 - `actions:check` warns about routes on the MCP guard that check no ability, since an MCP token reaches them too.
 
-- An OAuth client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved, on this app's host, within the read and write scopes they approved. A token without a connection, one on any other route, and one whose only scopes are `mcp:use`, `*` or scopes of the app's own reach nothing.
+- An OAuth client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved, on this app's host, within the read and write scopes they approved. A token without a connection answers 401 with `invalid_token` on the package's MCP URLs, and one on any other route, or whose only scopes are `mcp:use`, `*` or scopes of the app's own, reaches nothing. A package consent never grants `mcp:use`, the scope of the app's other MCP servers.
 
 - An OAuth token is a Passport token and, like any, signs the person in on every route of a Passport guard. `actions:check` fails such a route that checks no scope while registration is open.
 

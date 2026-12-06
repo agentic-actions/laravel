@@ -12,8 +12,8 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * What tells a client how to sign in to a package MCP path: on the path, the 401 challenge naming its metadata and its
- * scopes; on laravel/mcp's protected-resource metadata route, the path's scopes. It never resolves a tenant, so an
- * unknown tenant's answers match a known one's.
+ * scopes, and invalid_token when RequireConnection refused the token; on laravel/mcp's protected-resource metadata
+ * route, the path's scopes. It never resolves a tenant, so an unknown tenant's answers match a known one's.
  *
  * @upstream The package writes its MCP routes' challenge and lists their scopes in their resource metadata.
  *
@@ -42,7 +42,7 @@ final class Discovery
             }
         } elseif ($response->getStatusCode() === 401) {
             $response->headers->set('WWW-Authenticate', Route::has(self::METADATA)
-                ? 'Bearer realm="mcp", resource_metadata="'.route(self::METADATA, ['path' => $request->path()]).'", scope="'.implode(' ', McpMount::scopes($route instanceof RoutingRoute && $route->getName() === McpMount::TENANT_ROUTE)).'"'
+                ? 'Bearer realm="mcp", '.($request->attributes->get(RequireConnection::REFUSED) === true ? 'error="invalid_token", ' : '').'resource_metadata="'.route(self::METADATA, ['path' => $request->path()]).'", scope="'.implode(' ', McpMount::scopes($route instanceof RoutingRoute && $route->getName() === McpMount::TENANT_ROUTE)).'"'
                 : 'Bearer realm="mcp", error="invalid_token"');
         }
 

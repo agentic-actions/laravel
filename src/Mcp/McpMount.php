@@ -7,6 +7,7 @@ use AgenticActions\Effect;
 use AgenticActions\Exposure\Entry;
 use AgenticActions\OAuth\BindConsent;
 use AgenticActions\OAuth\Discovery;
+use AgenticActions\OAuth\RequireConnection;
 use AgenticActions\Support\Packages;
 use AgenticActions\Support\PackageStatus;
 use AgenticActions\Surface;
@@ -62,12 +63,13 @@ final class McpMount
         // callback already refreshed them, so route() by name needs this.
         Route::getRoutes()->refreshNameLookups();
 
-        // With OAuth on, the package's middleware joins the routes laravel/mcp and Passport registered, once.
+        // With OAuth on, the package's middleware joins the routes laravel/mcp and Passport registered, and its own
+        // MCP routes after their authentication, once. A route cache compiles them with it.
         if (self::oauth() && (Route::has(self::ROUTE) || Route::has(self::TENANT_ROUTE))) {
-            foreach ([Discovery::METADATA => Discovery::class, 'passport.authorizations.authorize' => BindConsent::class, 'passport.authorizations.approve' => BindConsent::class] as $name => $middleware) {
+            foreach ([Discovery::METADATA => Discovery::class, 'passport.authorizations.authorize' => BindConsent::class, 'passport.authorizations.approve' => BindConsent::class, self::ROUTE => RequireConnection::class, self::TENANT_ROUTE => RequireConnection::class] as $name => $middleware) {
                 $route = Route::getRoutes()->getByName($name);
 
-                if ($route !== null && ! in_array($middleware, $route->middleware(), true)) {
+                if ($route !== null && ($middleware !== RequireConnection::class || $route->getAction(self::MARK) === true) && ! in_array($middleware, $route->middleware(), true)) {
                     $route->middleware($middleware);
                 }
             }

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **A package consent no longer grants `mcp:use`.** laravel/mcp's scope reaches an app's other MCP servers, so an authorization for one of the package's MCP URLs drops it before Passport reads the request: the screen, the connection and the issued access and refresh tokens carry only the path's scopes. A request asking for `mcp:use` alone answers 400 and records nothing.
+- **A Passport token without a package connection answers 401 on the package's MCP URLs.** A token whose client the person never connected through the package's consent, such as one an older MCP server of the app issued, answered an empty tool list, so its client never signed in again. It now gets a 401 whose `WWW-Authenticate` header carries `error="invalid_token"` with the path's `resource_metadata` and scopes. Sanctum tokens, sessions and connected Passport tokens are unaffected.
+
+### Upgrading
+
+- **A Passport token with no package connection now answers 401 on the package's MCP URLs**, so a client that connected through another MCP server of the app, or without `resource`, signs in again and connects through the consent screen. A test that acts with `Passport::actingAs()` on those URLs creates a connection first ([testing OAuth](docs/mcp.md#testing-oauth)).
+- **Package consents no longer grant `mcp:use`.** Tokens issued before keep `mcp:use` until they expire or the person approves the client again. A client that needs another MCP server of the app signs in to that server for it.
+
 ## 0.9.0-beta.10 - 2026-11-13
 
 An app split into optional modules can now give each module its own discovery group (`discovery.groups`), with its own snapshot and TypeScript file, so `actions:check` passes with or without the module installed and an uninstalled module adds no action, route or tool. Nothing changes for an app that sets no group.

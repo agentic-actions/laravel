@@ -93,6 +93,16 @@ function interleavedApprovals(array $first, array $second): array
     return [$answer, array_map(trim(...), Passport::authCode()->newQuery()->where('revoked', false)->pluck('id')->all())];
 }
 
+/**
+ * The scopes an access token's JWT carries.
+ *
+ * @return list<string>
+ */
+function jwtScopes(string $token): array
+{
+    return json_decode(base64_decode(strtr(explode('.', $token)[1], '-_', '+/')), true)['scopes'];
+}
+
 it('refuses a code used twice', function () {
     $this->flow->register();
     $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme')->assertOk();
@@ -204,7 +214,7 @@ it('reads a token sent with another person\'s session as nobody\'s mix: the sess
     expect(Post::query()->sole()->user_id)->toBe($this->alice->id);
 });
 
-it('grants nothing to another person\'s token for a client the first person connected', function () {
+it('answers another person\'s token for a client the first person connected with invalid_token', function () {
     $this->flow->connect($this->alice, 'http://localhost/mcp/t/acme');
 
     $bob = new Flow($this);
@@ -214,7 +224,7 @@ it('grants nothing to another person\'s token for a client the first person conn
     $bob->approve()->assertRedirect();
     $bob->token()->assertOk();
 
-    expect($bob->tools($bob->accessToken(), '/mcp/t/acme'))->toBe([]);
+    $bob->mcp($bob->accessToken(), '/mcp/t/acme')->assertUnauthorized()->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/t/acme", scope="actions:read actions:write"');
 });
 
 it('checks the client the query names, not one a JSON body names', function () {
@@ -400,6 +410,38 @@ it('widens no scope at a refresh, and takes no * on a package path', function ()
     $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme', 'actions:read *')->assertStatus(400);
 });
 
+it('grants no mcp:use through a package consent: not to the connection, the token, or the token a refresh issues', function () {
+    $this->flow->register();
+    $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme', 'actions:read mcp:use')->assertOk();
+
+    expect(session(BindConsent::SESSION)['scopes'])->toBe(['actions:read']);
+
+    $this->flow->approve()->assertRedirect();
+    $this->flow->token()->assertOk();
+    $issued = jwtScopes($this->flow->accessToken());
+    $this->flow->refresh()->assertOk();
+
+    expect(McpConnection::for($this->alice)->sole()->scopes)->toBe(['actions:read'])
+        ->and($issued)->toBe(['actions:read'])
+        ->and(jwtScopes($this->flow->accessToken()))->toBe(['actions:read'])
+        ->and(Passport::token()->newQuery()->pluck('scopes')->flatten()->unique()->values()->all())->toBe(['actions:read']);
+
+    $this->flow->refresh(scope: 'actions:read mcp:use')->assertStatus(400)->assertJsonPath('error', 'invalid_scope');
+});
+
+it('refuses a package consent asking only for mcp:use, and records nothing when its Allow is posted', function () {
+    $this->flow->register();
+
+    $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme', 'mcp:use')->assertStatus(400);
+
+    expect(session()->has(BindConsent::SESSION))->toBeFalse();
+
+    $this->flow->approve();
+
+    expect($this->flow->code)->toBeNull()
+        ->and(McpConnection::query()->count())->toBe(0);
+});
+
 it('keeps a token left from an earlier grant to the scopes the person approved for the URL the connection moved to', function () {
     $acme = $this->flow->connect($this->alice, 'http://localhost/mcp/t/acme');
     $this->flow->authorize($this->alice, 'http://localhost/mcp/t/other', 'actions:read')->assertOk()->assertSee('Only in Other.');
@@ -433,24 +475,27 @@ it('reads a Passport token on no Sanctum route, and a Sanctum token on no Passpo
         ->and($this->flow->tools($sanctum, '/mcp/t/acme'))->toBe(['list-team-posts']);
 });
 
-it('reaches nothing through a guard the reader does not know, or a Passport guard that reads another user model', function (array $config) {
+it('reaches nothing through a guard the reader does not know, or a Passport guard that reads another user model', function (array $config, int $status, ?string $challenge) {
     $this->useOAuth(Flow::teams($config));
     Auth::viaRequest('custom', fn () => User::query()->first());
     $alice = User::factory()->create();
     $flow = new Flow($this);
     $token = $flow->connect($alice, 'http://localhost/mcp/actions', 'actions:read');
+    $response = $flow->mcp($token, '/mcp/actions')->assertStatus($status);
 
-    expect($flow->tools($token, '/mcp/actions'))->toBe([]);
+    expect($response->headers->get('WWW-Authenticate'))->toBe($challenge)
+        ->and($response->json('result.tools'))->toBe($status === 200 ? [] : null);
 })->with([
     'a guard the reader does not know' => [[
         'auth.guards.custom' => ['driver' => 'custom'],
         'agentic-actions.mcp.middleware' => ['auth:custom,api', 'throttle:agentic-actions-mcp'],
-    ]],
+    ], 200, null],
+    // The other model's person never connected the client, so the token reads as one without a connection.
     'a Passport guard on another user model' => [[
         'auth.providers.people' => ['driver' => 'eloquent', 'model' => PassportUser::class],
         'auth.guards.people' => ['driver' => 'passport', 'provider' => 'people'],
         'agentic-actions.mcp.middleware' => ['auth:sanctum,people,api', 'throttle:agentic-actions-mcp'],
-    ]],
+    ], 401, 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/actions", scope="actions:read"'],
 ]);
 
 it('finishes a run queued before a revoke in its own tenant only, and refuses a run queued before the person left', function () {

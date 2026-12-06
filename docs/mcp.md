@@ -447,7 +447,7 @@ Passport::authorizationView(fn (array $parameters): Response => Inertia::render(
 
 `toArray()` holds `app`, `client`, `redirect` (`host`, `local`), `tenant` (a name, or null), `abilities`, `person`, and `approve` and `deny`, each with a `url`, a `method` and the `fields` to post. Post Allow and Deny as plain HTML forms with those fields as hidden inputs, never as an Inertia visit or `fetch()`: the answer redirects to the client. An app that followed laravel/mcp's docs (`view('mcp.authorize', $parameters)`) switches to `Consent`, which names the tenant and where the answer goes.
 
-The package refuses, with one and the same 403 page, an unknown tenant or one the person does not belong to, a client registered with a grant type other than authorization code and refresh, a client with a redirect address outside plain ASCII or holding a backslash, and a client the person connected asking without one of the package's URLs. A request for a package URL without S256 PKCE, or with a scope the path does not take, answers 400. laravel/mcp's own scope, `mcp:use`, is accepted beside the path's scopes and grants nothing: a client that asks for it alone connects, and lists no tools.
+The package refuses, with one and the same 403 page, an unknown tenant or one the person does not belong to, a client registered with a grant type other than authorization code and refresh, a client with a redirect address outside plain ASCII or holding a backslash, and a client the person connected asking without one of the package's URLs. A request for a package URL without S256 PKCE, or with a scope the path does not take, answers 400. laravel/mcp's own scope, `mcp:use`, is accepted beside the path's scopes and dropped: the screen, the connection and the tokens never carry it, so a package consent never reaches the app's other MCP servers. A request that asks for `mcp:use` alone answers 400.
 
 ### What a connection reaches
 
@@ -456,6 +456,7 @@ The package refuses, with one and the same 403 page, an unknown tenant or one th
 - One URL per client and person. Approving the same client for another URL moves the connection there, and every token and code it held for the earlier URL stops working.
 - Approving revokes every token, refresh token and unused code the client held for the person before, so the connection's tokens all come from that approval.
 - An authorization without `resource`, or naming a URL on another host, connects nothing, and its token reaches no action. Every client the package targets sends `resource`.
+- On the package's MCP URLs, a Passport token whose client the person never connected through this screen, such as one an older MCP server of the app issued, answers 401 with `error="invalid_token"` and the path's `resource_metadata`, so the client signs in again and connects. Sanctum tokens, and Passport tokens of a connected client, are unaffected.
 - A refresh keeps the connection, whatever `resource` it names. A refresh that narrows `scope` reaches only what it still covers.
 - When a path gains its first Write action, connected clients keep the scopes they were granted: people connect again to use it.
 
@@ -617,7 +618,8 @@ Before adding the connector, run check 2 of [When Claude cannot connect](#when-c
 | a signed-out person lands nowhere | no route named `login` | add one |
 | "This app cannot be connected to this address" | an unknown tenant, or one the person is not in; a client connected elsewhere asking without the URL; a client with other grants or an unusual redirect address | paste the URL from the app's page; remove and add the connector |
 | 400 at `oauth/authorize` | the client did not use S256, or asked for scopes the path does not take | a client the package does not support |
-| connected, but no tools | no Passport guard in `mcp.middleware`, or `auth:api,sanctum`; the client sent no `resource`, so no connection; the client asked only for `mcp:use`; a changed tenant slug in the saved URL; the person left the tenant; the path had only Read actions when they connected | fix the guard list; connect again; see `actions:check` |
+| 401 with `error="invalid_token"` on the MCP URL, signing in again each time | the client sends no `resource`, so the approval connects nothing | a client the package does not support |
+| connected, but no tools | no Passport guard in `mcp.middleware`, or `auth:api,sanctum`; a changed tenant slug in the saved URL; the person left the tenant; the path had only Read actions when they connected | fix the guard list; connect again; see `actions:check` |
 
 Three `curl` checks show what a client sees. They use the base path; for a tenant, put its URL, such as `mcp/t/acme`, in the first two:
 
@@ -637,7 +639,7 @@ The authorization server's `scopes_supported` lists laravel/mcp's `mcp:use`, as 
 
 ### Testing OAuth
 
-`Passport::actingAs()` builds a token without a client, which reaches no action. Create a connection with the scopes the person approved, and act with a token that names its client:
+`Passport::actingAs()` builds a token without a client, which answers 401 on the package's MCP URLs. Create a connection with the scopes the person approved, and act with a token that names its client:
 
 ```php
 use AgenticActions\OAuth\McpConnection;

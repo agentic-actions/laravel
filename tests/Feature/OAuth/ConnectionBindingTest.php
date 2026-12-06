@@ -2,6 +2,7 @@
 
 use AgenticActions\OAuth\McpConnection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Laravel\Passport\Passport;
 use Tests\Fixtures\Mcp\JsonRpc;
 use Tests\Fixtures\OAuth\Flow;
@@ -72,15 +73,41 @@ it('lists the base tools with a base-path connection, and nothing on a tenant pa
         ->and($this->flow->tools($token, '/mcp/t/acme'))->toBe([]);
 });
 
-it('records nothing without a resource, shows no tenant, and its token lists nothing', function () {
+it('records nothing without a resource, shows no tenant, and answers its token with invalid_token on both paths', function () {
     $this->flow->register();
     $this->flow->authorize($this->alice, null)->assertOk()->assertDontSee('Only in');
     $this->flow->approve()->assertRedirect();
     $this->flow->token()->assertOk();
 
-    expect(McpConnection::query()->count())->toBe(0)
-        ->and($this->flow->tools($this->flow->accessToken(), '/mcp/t/acme'))->toBe([])
-        ->and($this->flow->tools($this->flow->accessToken(), '/mcp/actions'))->toBe([]);
+    expect(McpConnection::query()->count())->toBe(0);
+
+    $this->flow->mcp($this->flow->accessToken(), '/mcp/t/acme')
+        ->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/t/acme", scope="actions:read actions:write"');
+    $this->flow->mcp($this->flow->accessToken(), '/mcp/actions')
+        ->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/actions", scope="actions:read"');
+});
+
+it('answers a token without a connection with invalid_token on routes loaded from the route cache', function () {
+    $this->flow->register();
+    $this->flow->authorize($this->alice, null)->assertOk();
+    $this->flow->approve()->assertRedirect();
+    $this->flow->token()->assertOk();
+    $connected = (new Flow($this))->connect($this->alice, 'http://localhost/mcp/t/acme');
+
+    foreach (Route::getRoutes()->getRoutes() as $route) {
+        $route->prepareForSerialization();
+    }
+
+    app('router')->setCompiledRoutes(Route::getRoutes()->compile());
+    app()->instance('routes.cached', true);
+
+    $this->flow->mcp($this->flow->accessToken(), '/mcp/t/acme')
+        ->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/t/acme", scope="actions:read actions:write"');
+
+    expect($this->flow->tools($connected, '/mcp/t/acme'))->toBe(['create-team-post', 'list-team-posts']);
 });
 
 it('revokes a token issued before the connection, and its refresh token, when the person approves', function () {
@@ -153,11 +180,6 @@ it('grants nothing to a connected client\'s token holding only mcp:use or *, and
         ->and(actingTokenTools($this->alice, ['*'], $this->flow->client, '/mcp/t/acme'))->toBe([])
         ->and(actingTokenTools($this->alice, ['actions:read', 'tenant:7'], $this->flow->client, '/mcp/t/acme'))->toBe(['list-team-posts'])
         ->and(actingTokenTools($this->alice, ['actions:read', 'tenant:'.$this->other->id], $this->flow->client, '/mcp/t/other'))->toBe([]);
-
-    $mcpUse = new Flow($this);
-    $mcpUse->register();
-
-    expect($mcpUse->tools($mcpUse->connect($this->alice, 'http://localhost/mcp/t/acme', 'mcp:use'), '/mcp/t/acme'))->toBe([]);
 });
 
 it('grants nothing on a tenant connection while the tenant prefix is empty', function () {

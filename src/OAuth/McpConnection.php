@@ -6,8 +6,10 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Laravel\Passport\AccessToken;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use WeakMap;
 
 /**
  * One OAuth client a person connected to one of the package's MCP URLs: the base path, or one tenant's path, with the
@@ -46,6 +48,14 @@ final class McpConnection extends Model
     protected $casts = ['scopes' => 'array'];
 
     /**
+     * Each Passport token's connection, or false for none, looked up once per token object: every request's token is a
+     * new object, so nothing outlives the request.
+     *
+     * @var WeakMap<AccessToken<mixed>, self|false>|null
+     */
+    private static ?WeakMap $tokens = null;
+
+    /**
      * Passport's connection, so the approval and revoke() change both packages' rows in one transaction.
      */
     public function getConnectionName(): ?string
@@ -63,6 +73,22 @@ final class McpConnection extends Model
     public static function for(Model $person): Builder
     {
         return self::query()->whereMorphedTo('user', $person)->latest();
+    }
+
+    /**
+     * The connection of a Passport token's client and person, or null: a token without a client has none.
+     *
+     * @internal
+     *
+     * @param  AccessToken<mixed>  $token
+     */
+    public static function of(AccessToken $token, Model $person): ?self
+    {
+        $client = $token->toArray()['oauth_client_id'] ?? null;
+
+        self::$tokens ??= new WeakMap;
+
+        return (self::$tokens[$token] ??= (is_string($client) && $client !== '' ? self::for($person)->where('client_id', $client)->first() : null) ?? false) ?: null;
     }
 
     /**
