@@ -9,6 +9,7 @@ use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Laravel\Mcp\Server\Registrar;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
 use Symfony\Component\HttpFoundation\Response;
@@ -16,7 +17,8 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * The package's part of Passport's two authorization routes. For an MCP URL of the package (the RFC 8707 resource), the
  * request shows the consent screen every time, and only for a client and a tenant the package connects; approving it
- * records the connection, after revoking every token and code the client held for the person. Any other authorization
+ * records the connection, after revoking every token and code the client held for the person. laravel/mcp's mcp:use
+ * scope is taken out of such a request before anything reads it, so no package consent grants it. Any other authorization
  * reaches Passport untouched, unless the person connected that client, which the package then refuses.
  *
  * @upstream The package records the MCP URL a person approves for a client.
@@ -69,10 +71,14 @@ final class BindConsent
             return self::connected($person, $client) ? self::refuse() : $next($request);
         }
 
-        $scopes = array_filter(explode(' ', is_string($scope = $request->query('scope')) ? $scope : ''));
+        // laravel/mcp's scope reaches the app's other MCP servers, so a package consent never grants it: it leaves the
+        // query Passport's authorization server reads, the session entry and the connection.
+        $scopes = array_values(array_diff(array_filter(explode(' ', is_string($scope = $request->query('scope')) ? $scope : '')), [Registrar::OAUTH_SCOPE]));
         $tenanted = $path[0] === McpMount::TENANT_ROUTE;
 
-        abort_if($request->query('code_challenge_method') !== 'S256' || $scopes === [] || array_diff($scopes, [...McpMount::scopes($tenanted), 'mcp:use']) !== [], 400);
+        abort_if($request->query('code_challenge_method') !== 'S256' || $scopes === [] || array_diff($scopes, McpMount::scopes($tenanted)) !== [], 400);
+
+        $request->query->set('scope', implode(' ', $scopes));
 
         $model = app(ClientRepository::class)->find($client);
         $tenant = $tenanted ? McpMount::tenant($path[1]) : null;
@@ -87,7 +93,7 @@ final class BindConsent
         $response = $next($request);
 
         if ($response->getStatusCode() === 200 && is_string($token = $request->session()->get('authToken'))) {
-            $request->session()->put(self::SESSION, ['auth_token' => $token, 'client_id' => $client, 'user' => self::key($person), 'tenant_type' => $tenant?->getMorphClass(), 'tenant_id' => $tenant?->getKey(), 'scopes' => array_values($scopes)]);
+            $request->session()->put(self::SESSION, ['auth_token' => $token, 'client_id' => $client, 'user' => self::key($person), 'tenant_type' => $tenant?->getMorphClass(), 'tenant_id' => $tenant?->getKey(), 'scopes' => $scopes]);
         }
 
         return $response;

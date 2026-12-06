@@ -11,11 +11,15 @@
 
 - **The mount reads a route's host.** For a base path bound to `mcp.url`, a route at its URI holds it only when it answers on that host: bound to it, or to no host at all. A route bound to another host no longer keeps the package off the path. With `mcp.url` unset, any route at the URI still holds it, whatever its host.
 - **`actions:check` names the route that holds the base path on its host**, and says to bind it to the app's host with `Route::domain()` or move it. `actions:list` shows the host the base path is bound to.
+- **A package consent no longer grants `mcp:use`.** laravel/mcp's scope reaches an app's other MCP servers, so an authorization for one of the package's MCP URLs drops it before Passport reads the request: the screen, the connection and the issued access and refresh tokens carry only the path's scopes. A request asking for `mcp:use` alone answers 400 and records nothing.
+- **A Passport token without a package connection answers 401 on the package's MCP URLs.** A token whose client the person never connected through the package's consent, such as one an older MCP server of the app issued, answered an empty tool list, so its client never signed in again. It now gets a 401 whose `WWW-Authenticate` header carries `error="invalid_token"` with the path's `resource_metadata` and scopes. Sanctum tokens, sessions and connected Passport tokens are unaffected.
 
 ### Upgrading
 
 - **`$title`, `$additive` and `$openWorld` are now properties of `Action`.** An action that declares one of them for its own use, such as `private ?string $title` holding state, fails to load (PHP refuses a narrower visibility or another type), and a `protected ?string $title` with a value becomes the tool's MCP title. Rename such a property.
 - **A route of your own at the base path's URI that answers on every host keeps the package off it once `mcp.url` is set.** Bind that route to your app's host with `Route::domain()`, and `actions:check` passes.
+- **A Passport token with no package connection now answers 401 on the package's MCP URLs**, so a client that connected through another MCP server of the app, or without `resource`, signs in again and connects through the consent screen. A test that acts with `Passport::actingAs()` on those URLs creates a connection first ([testing OAuth](docs/mcp.md#testing-oauth)).
+- **Package consents no longer grant `mcp:use`.** Tokens issued before keep `mcp:use` until they expire or the person approves the client again. A client that needs another MCP server of the app signs in to that server for it.
 
 ## 0.9.0-beta.10 - 2026-11-13
 

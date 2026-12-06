@@ -15,7 +15,6 @@ use Laravel\Passport\AccessToken;
 use Laravel\Passport\TransientToken as PassportTransientToken;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\TransientToken;
-use WeakMap;
 
 /**
  * The default token reader. It knows the session guard, Sanctum and Passport, and fails closed for every other guard.
@@ -30,14 +29,6 @@ final class TokenGrants implements ReadsTokenGrants
      * @var array<string, true>
      */
     private array $noticed = [];
-
-    /**
-     * Each Passport token's connection, or false for none, looked up once per token object: every request's token is a
-     * new object, so nothing outlives the request.
-     *
-     * @var WeakMap<AccessToken<mixed>, McpConnection|false>|null
-     */
-    private ?WeakMap $connections = null;
 
     /**
      * Read the grants the guard that authenticated the request gives.
@@ -109,22 +100,19 @@ final class TokenGrants implements ReadsTokenGrants
      */
     private function passport(AccessToken $token, ?Authenticatable $actor): array
     {
-        $attributes = $token->toArray();
-        $client = $attributes['oauth_client_id'] ?? null;
         $route = request()->route();
 
-        if (! is_string($client) || $client === '' || ! $actor instanceof Model || ! $route instanceof Route || $route->getAction(McpMount::MARK) !== true) {
+        if (! $actor instanceof Model || ! $route instanceof Route || $route->getAction(McpMount::MARK) !== true) {
             return [];
         }
 
-        $this->connections ??= new WeakMap;
-        $connection = $this->connections[$token] ??= McpConnection::for($actor)->where('client_id', $client)->first() ?? false;
-        $scopes = array_values(array_intersect((array) ($attributes['oauth_scopes'] ?? []), [config('agentic-actions.abilities.read'), config('agentic-actions.abilities.write')], $connection === false ? [] : (array) $connection->scopes));
+        $connection = McpConnection::of($token, $actor);
+        $scopes = array_values(array_intersect((array) ($token->toArray()['oauth_scopes'] ?? []), [config('agentic-actions.abilities.read'), config('agentic-actions.abilities.write')], $connection === null ? [] : (array) $connection->scopes));
         $prefix = (string) config('agentic-actions.abilities.tenant');
         $model = config('agentic-actions.tenant.model');
 
         return match (true) {
-            $connection === false => [],
+            $connection === null => [],
             $connection->tenant_type === null => $route->getName() === McpMount::ROUTE ? $scopes : [],
             $prefix === '' || ! is_string($model) || ! is_subclass_of($model, Model::class) || $connection->tenant_type !== (new $model)->getMorphClass() => [],
             default => [...$scopes, $prefix.$connection->tenant_id],

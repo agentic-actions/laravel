@@ -2,6 +2,7 @@
 
 use AgenticActions\OAuth\BindConsent;
 use AgenticActions\OAuth\Discovery;
+use AgenticActions\OAuth\RequireConnection;
 use AgenticActions\Support\PackageStatus;
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
@@ -32,7 +33,7 @@ function assertNoPackageOAuth(): void
     foreach (['agentic-actions.mcp', 'agentic-actions.mcp.tenant'] as $name) {
         $route = Route::getRoutes()->getByName($name);
 
-        expect($route->middleware())->toContain(AddWwwAuthenticateHeader::class)->not->toContain(Discovery::class)
+        expect($route->middleware())->toContain(AddWwwAuthenticateHeader::class)->not->toContain(Discovery::class)->not->toContain(RequireConnection::class)
             ->and($route->excludedMiddleware())->toBe([]);
     }
 }
