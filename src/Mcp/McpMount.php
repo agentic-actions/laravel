@@ -113,15 +113,13 @@ final class McpMount
     }
 
     /**
-     * The abilities the actions a path serves need, as scopes: the read ability, then the write ability, each when
-     * served. Exposure keeps Destructive and External actions off MCP.
+     * The abilities the actions a path serves need, as scopes, in the order of Effect's cases, each when served.
      *
      * @return list<string>
      */
     public static function scopes(bool $tenantScoped): array
     {
-        $tenanted = config('agentic-actions.tenant.model') !== null;
-        $served = array_filter(app(ActionRegistry::class)->on(Surface::Mcp), fn (Entry $entry): bool => ! $tenanted || $entry->tenantScoped === $tenantScoped);
+        $served = array_filter(app(ActionRegistry::class)->on(Surface::Mcp), fn (Entry $entry): bool => self::servedOn($entry, $tenantScoped));
         $effects = array_filter(Effect::cases(), fn (Effect $effect): bool => in_array($effect, array_column($served, 'effect'), true));
 
         return array_values(array_map(fn (Effect $effect): string => (string) config("agentic-actions.abilities.{$effect->value}"), $effects));
@@ -155,12 +153,25 @@ final class McpMount
     private static function serves(bool $tenanted, bool $tenantScoped): bool
     {
         foreach (app(ActionRegistry::class)->on(Surface::Mcp) as $entry) {
-            if (! $tenanted || $entry->tenantScoped === $tenantScoped) {
+            if (self::servedOn($entry, $tenanted && $tenantScoped)) {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /**
+     * Whether a path serves the entry: without tenancy every action is served on the base path; with it the tenant path serves the
+     * tenant-scoped ones and the base path the rest, or all of them while mcp.tenant_argument is on.
+     */
+    private static function servedOn(Entry $entry, bool $tenantPath): bool
+    {
+        if (config('agentic-actions.tenant.model') === null) {
+            return true;
+        }
+
+        return $entry->tenantScoped === $tenantPath || (! $tenantPath && TenantArgument::name() !== null);
     }
 
     /**

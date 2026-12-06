@@ -3,9 +3,16 @@
 namespace AgenticActions\Mcp;
 
 use AgenticActions\ActionContext;
+use AgenticActions\Discovery\ActionRegistry;
 use AgenticActions\Discovery\Catalog;
 use AgenticActions\Exposure\Entry;
+use AgenticActions\Pipeline\Door;
+use AgenticActions\Pipeline\OutcomeKind;
+use AgenticActions\Runner;
+use AgenticActions\Security\TokenCheck;
 use AgenticActions\Support\Packages;
+use AgenticActions\Surface;
+use AgenticActions\Tenancy\Listing;
 use AgenticActions\Tenancy\Tenants;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Contracts\Translation\HasLocalePreference;
@@ -27,6 +34,21 @@ use Laravel\Mcp\Transport\JsonRpcResponse;
  */
 final class ActionsServer extends Server
 {
+    /**
+     * Every tool in one page: a client that pages rebuilds the whole list on each request.
+     */
+    public int $maxPaginationLength = 100000;
+
+    /**
+     * Every tool in one page unless the client asks for fewer.
+     */
+    public int $defaultPaginationLength = 100000;
+
+    /**
+     * The mcp line holding the app's own paragraph after the package's instructions, on every path.
+     */
+    public const APP_PARAGRAPH = 'mcp.instructions_app';
+
     /**
      * The caller's locale, read when the server boots.
      */
@@ -52,7 +74,10 @@ final class ActionsServer extends Server
 
         $this->name = (string) config('app.name');
         $this->version = app(Packages::class)->version('agentic-actions/laravel') ?? '0.3';
-        $this->instructions = (string) trans('agentic-actions::mcp.instructions', [], $this->locale);
+        // The app's own paragraph, a line the package does not ship: an app adds it in lang/vendor/agentic-actions.
+        $paragraph = (string) trans('agentic-actions::'.self::APP_PARAGRAPH, [], $this->locale);
+        $instructions = self::tenantArgument() ? TenantArgument::translate('instructions_tenants', [], $this->locale) : (string) trans('agentic-actions::mcp.instructions', [], $this->locale);
+        $this->instructions = trim($instructions.($paragraph === '' || $paragraph === 'agentic-actions::'.self::APP_PARAGRAPH ? '' : "\n\n".$paragraph));
     }
 
     /**
@@ -72,6 +97,10 @@ final class ActionsServer extends Server
             return parent::runMethodHandle($request, $context);
         }
 
+        if (self::tenantArgument()) {
+            return $this->tenantMethod($request);
+        }
+
         $caller = $this->caller();
         $name = $request->get('name');
 
@@ -85,6 +114,140 @@ final class ActionsServer extends Server
         $this->tools = $caller === null ? [] : array_map(fn (Entry $entry): McpTool => new McpTool($entry, $caller), array_values($entries));
 
         return parent::runMethodHandle($request, $this->createContext());
+    }
+
+    /**
+     * Whether this request is on the base path while it serves tenant-scoped actions by an argument.
+     */
+    private static function tenantArgument(): bool
+    {
+        return TenantArgument::name() !== null && request()->route()?->getName() === McpMount::ROUTE;
+    }
+
+    /**
+     * tools/list and tools/call on the base path while it serves tenant-scoped actions: the list is every tool the
+     * person may use in some tenant the connection may name, each once, with the list tool; a call to a tenant-scoped
+     * tool runs in the tenant its argument names, resolved first, or is answered with the sentence that resolution
+     * gave. Every other name is answered as the plain base path answers it.
+     *
+     * @return iterable<JsonRpcResponse>|JsonRpcResponse
+     *
+     * @throws JsonRpcException
+     */
+    private function tenantMethod(JsonRpcRequest $request): iterable|JsonRpcResponse
+    {
+        $actor = request()->user();
+        $this->tools = [];
+
+        if (! config('agentic-actions.surfaces.mcp') || ! $actor instanceof Authenticatable) {
+            return parent::runMethodHandle($request, $this->createContext());
+        }
+
+        $argument = (string) TenantArgument::name();
+        $tenants = TenantArgument::for($actor, $this->locale);
+        $account = ActionContext::mcp($actor, null, $this->locale);
+        $catalog = app(Catalog::class);
+        $lists = in_array(config('agentic-actions.abilities.read'), app(TokenCheck::class)->capture($account) ?? [], true) ? [new TenantsTool($tenants)] : [];
+
+        if ($request->method === 'tools/list') {
+            $tools = [];
+
+            // A narrowed connection reaches no account-level action, whatever its grants say.
+            foreach ($tenants->narrowed ? [] : $catalog->forMcp($account) as $entry) {
+                $tools[$entry->name] = new McpTool($entry, $account);
+            }
+
+            $available = $tenants->available();
+            $limit = max(1, (int) config('agentic-actions.mcp.list_tenants_limit', 10));
+
+            // Past the limit, every tool the credential's effects allow, checked per call instead.
+            $listed = count($available) > $limit
+                ? [[$available[0], $catalog->forMcpTenants(ActionContext::mcp($actor, $available[0]->tenant, $this->locale))]]
+                : array_map(fn (Listing $listing): array => [$listing, $catalog->forMcp(ActionContext::mcp($actor, $listing->tenant, $this->locale))], $available);
+
+            foreach ($listed as [$listing, $entries]) {
+                foreach ($entries as $entry) {
+                    $context = ActionContext::mcp($actor, $listing->tenant, $this->locale);
+
+                    if (! isset($tools[$entry->name]) && ! McpTool::advertises($entry, $context, $argument)) {
+                        $tools[$entry->name] = new McpTool($entry, $context, $argument);
+                    }
+                }
+            }
+
+            ksort($tools, SORT_STRING);
+            $this->tools = [...$lists, ...array_values($tools)];
+
+            return parent::runMethodHandle($request, $this->createContext());
+        }
+
+        $name = $request->get('name');
+        $candidate = is_string($name) ? self::candidate($name) : null;
+
+        if (! is_string($name)) {
+            return parent::runMethodHandle($request, $this->createContext());
+        }
+
+        if ($name === TenantArgument::listTool()) {
+            $this->tools = $lists;
+        } elseif ($candidate === null || ! $candidate->tenantScoped) {
+            $entry = $tenants->narrowed ? null : $catalog->mcpTool($account, $name);
+            $this->tools = $entry === null ? [] : [new McpTool($entry, $account)];
+        } else {
+            $arguments = $request->get('arguments');
+            $listing = $tenants->resolve(is_array($arguments) ? ($arguments[$argument] ?? null) : null);
+
+            if (is_string($listing)) {
+                return self::answer($request, $listing);
+            }
+
+            $context = ActionContext::mcp($actor, $listing->tenant, $this->locale);
+            $entry = $catalog->mcpTool($context, $name);
+
+            if ($entry === null || McpTool::advertises($entry, $context, $argument)) {
+                return self::answer($request, $this->closed($candidate, $context, $listing, $tenants));
+            }
+
+            $this->tools = [new McpTool($entry, $context, $argument, $listing->name)];
+        }
+
+        return parent::runMethodHandle($request, $this->createContext());
+    }
+
+    /**
+     * The registry's MCP entry of this name, or null: whether it is tenant-scoped is the same for every caller, so
+     * looking it up before any tenant is resolved tells the caller nothing.
+     */
+    private static function candidate(string $name): ?Entry
+    {
+        foreach (app(ActionRegistry::class)->on(Surface::Mcp) as $entry) {
+            if ($entry->name === $name) {
+                return $entry;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Why a tenant-scoped tool cannot run in the tenant its call named: the action's own refusal, naming the tenant,
+     * or that it is not available there. Never a crash's text.
+     */
+    private function closed(Entry $candidate, ActionContext $context, Listing $listing, TenantArgument $tenants): string
+    {
+        $stop = app(Runner::class)->exposure($candidate, $context, Door::Mcp);
+
+        return $stop?->kind() === OutcomeKind::Refused
+            ? $tenants->line('in_tenant', ['tenant' => $listing->name, 'sentence' => $stop->forModel()])
+            : $tenants->line('tenant_closed', ['action' => $candidate->name, 'tenant' => $listing->name]);
+    }
+
+    /**
+     * An error result carrying one sentence, the shape a refused call has.
+     */
+    private static function answer(JsonRpcRequest $request, string $sentence): JsonRpcResponse
+    {
+        return JsonRpcResponse::result($request->id, ['content' => [['type' => 'text', 'text' => $sentence]], 'isError' => true]);
     }
 
     /**

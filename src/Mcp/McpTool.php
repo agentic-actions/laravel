@@ -30,11 +30,19 @@ final class McpTool extends Tool
     /**
      * Create the tool from a listed entry, for this caller.
      *
+     * @param  string|null  $argument  the tenant argument it takes on the base path (mcp.tenant_argument), or null
+     * @param  string|null  $tenant  the name of the tenant a call runs in, which its answers name; null when listing
      * @param  Form|null  $form  the form whose answer this call carries (filled()); null on every other call
      * @param  array<string, mixed>  $values  that answer's content(), which runs over the client's arguments
      */
-    public function __construct(private readonly Entry $entry, private readonly ActionContext $context, private readonly ?Form $form = null, private readonly array $values = [])
-    {
+    public function __construct(
+        private readonly Entry $entry,
+        private readonly ActionContext $context,
+        private readonly ?string $argument = null,
+        public readonly ?string $tenant = null,
+        private readonly ?Form $form = null,
+        private readonly array $values = [],
+    ) {
         $this->name = $entry->name;
         $this->title = Str::headline($entry->name);
         $this->description = $entry->description;
@@ -47,7 +55,22 @@ final class McpTool extends Tool
      */
     public function schema(JsonSchema $schema): array
     {
-        return app(AdvertisedSchema::class)->types($this->entry->action(), $schema, $this->context);
+        $types = app(AdvertisedSchema::class)->types($this->entry->action(), $schema, $this->context);
+
+        // The same optional property for every caller, so a client that keeps one list keeps it for everyone.
+        return $this->argument === null ? $types : [
+            $this->argument => $schema->string()->description(TenantArgument::translate('argument', [], (string) config('app.locale'))),
+            ...$types,
+        ];
+    }
+
+    /**
+     * Whether the action's advertised schema already has this key at its top level, where the tenant argument goes:
+     * such an action is not served on the base path, and actions:check fails it.
+     */
+    public static function advertises(Entry $entry, ActionContext $context, string $key): bool
+    {
+        return array_key_exists($key, (array) (app(AdvertisedSchema::class)->node($entry->action(), $context)['properties'] ?? []));
     }
 
     /**
@@ -75,7 +98,7 @@ final class McpTool extends Tool
      */
     public function form(array $arguments): ?Form
     {
-        $form = $this->entry->asks ? app(Runner::class)->preview($this->entry, $arguments, $this->context, [], Door::Mcp) : null;
+        $form = $this->entry->asks ? app(Runner::class)->preview($this->entry, $this->own($arguments), $this->context, [], Door::Mcp) : null;
 
         return $form instanceof Form ? $form : null;
     }
@@ -88,7 +111,30 @@ final class McpTool extends Tool
      */
     public function filled(Form $form, array $values): self
     {
-        return new self($this->entry, $this->context, $form, $values);
+        return new self($this->entry, $this->context, $this->argument, $this->tenant, $form, $values);
+    }
+
+    /**
+     * A sentence naming the tenant the call ran in, on the base path; the sentence as it is elsewhere.
+     */
+    public function named(string $sentence): string
+    {
+        return $this->tenant === null ? $sentence : TenantArgument::translate('in_tenant', ['tenant' => $this->tenant, 'sentence' => $sentence], $this->context->locale);
+    }
+
+    /**
+     * The client's arguments without the tenant argument, which only chose the tenant.
+     *
+     * @param  array<string, mixed>  $arguments
+     * @return array<string, mixed>
+     */
+    private function own(array $arguments): array
+    {
+        if ($this->argument !== null) {
+            unset($arguments[$this->argument]);
+        }
+
+        return $arguments;
     }
 
     /**
@@ -98,15 +144,15 @@ final class McpTool extends Tool
     {
         try {
             $context = $this->form === null ? $this->context : $this->context->withApproval(new ApprovalTicket(null, null, $this->form));
-            $arguments = $this->form?->merge($request->all(), $this->values) ?? $request->all();
+            $arguments = $this->own($this->form?->merge($request->all(), $this->values) ?? $request->all());
             $outcome = app(Runner::class)->run($this->entry, $arguments, $context, Door::Mcp);
-            $sentence = ($this->form === null ? '' : $this->form->filled($this->values).' ').$outcome->forModel();
+            $sentence = $this->named(($this->form === null ? '' : $this->form->filled($this->values).' ').$outcome->forModel());
 
             return $outcome->kind() === OutcomeKind::Ok ? Response::text($sentence) : Response::error($sentence);
         } catch (Throwable $exception) {
             report($exception);
 
-            return Response::error((string) trans('agentic-actions::model.failed', [], $this->context->locale));
+            return Response::error($this->named((string) trans('agentic-actions::model.failed', [], $this->context->locale)));
         }
     }
 }

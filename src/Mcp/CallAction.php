@@ -69,7 +69,7 @@ final class CallAction extends CallTool
         if ($answer['action'] !== 'accept') {
             $text = (string) trans('agentic-actions::model.'.($answer['action'] === 'decline' ? 'form_declined' : 'form_cancelled'), ['fields' => implode(', ', $form->fields)], $form->context->locale);
 
-            return JsonRpcResponse::result($request->id, ['content' => [['type' => 'text', 'text' => $text]], 'isError' => true]);
+            return JsonRpcResponse::result($request->id, ['content' => [['type' => 'text', 'text' => $tool->named($text)]], 'isError' => true]);
         }
 
         $values = $form->content($content);
@@ -100,10 +100,16 @@ final class CallAction extends CallTool
     private static function inputRequired(JsonRpcRequest $request, McpTool $tool, Form $form, array $values = [], array $errors = []): JsonRpcResponse
     {
         $expires = now()->addSeconds(max(1, (int) config('agentic-actions.approvals.ttl', 1800)))->getTimestamp();
+        $params = $form->params(false, $values, $errors);
+
+        // On the base path the form names the tenant the call runs in.
+        if ($tool->tenant !== null && is_string($params['message'] ?? null)) {
+            $params['message'] = TenantArgument::translate('in_tenant_form', ['tenant' => $tool->tenant, 'message' => $params['message']], $form->context->locale);
+        }
 
         return JsonRpcResponse::result($request->id, [
             'resultType' => 'input_required',
-            'inputRequests' => [$tool->name() => ['method' => 'elicitation/create', 'params' => $form->params(false, $values, $errors)]],
+            'inputRequests' => [$tool->name() => ['method' => 'elicitation/create', 'params' => $params]],
             'requestState' => Crypt::encryptString(json_encode(['v' => 1, 'p' => self::PURPOSE, 'b' => self::binding($form), 'e' => $expires], JSON_THROW_ON_ERROR)),
         ]);
     }

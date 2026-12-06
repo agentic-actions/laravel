@@ -244,11 +244,23 @@ final class Runner
      */
     public function exposed(Entry $entry, ActionContext $context, Door $door, array $toolsets = []): bool
     {
+        return $this->exposure($entry, $context, $door, $toolsets) === null;
+    }
+
+    /**
+     * What stops a model-surface catalog from listing the action for this context, or null when nothing does: steps 1
+     * to 3 without input, no events, never throws. A throwable, or a Failed stop, is reported and reads as a not-found
+     * stop, so the text of an exception never leaves it.
+     *
+     * @param  list<string>  $toolsets
+     */
+    public function exposure(Entry $entry, ActionContext $context, Door $door, array $toolsets = []): ?Outcome
+    {
         $context = self::onDoor($context, $door);
 
         try {
             if (($live = $this->live($entry)) === null) {
-                return false;
+                return Outcome::notFound($entry, $context);
             }
 
             $context = $context->forAction($live->name);
@@ -262,14 +274,18 @@ final class Runner
         } catch (Throwable $exception) {
             report($exception);
 
-            return false;
+            return Outcome::notFound($entry, $context);
         }
 
-        if ($stop?->kind() === OutcomeKind::Failed && ($exception = $stop->exception()) !== null) {
-            report($exception);
+        if ($stop?->kind() === OutcomeKind::Failed) {
+            if (($exception = $stop->exception()) !== null) {
+                report($exception);
+            }
+
+            return Outcome::notFound($live, $context);
         }
 
-        return $stop === null;
+        return $stop;
     }
 
     /**
