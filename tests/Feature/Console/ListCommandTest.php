@@ -106,7 +106,7 @@ describe('blocks', function () {
 
         expect(actionBlock($output, 'publish-note'))->toContain('  web        open, no route yet', '  agents     skipped: not declared', '  mcp        skipped: not declared')
             ->and(actionBlock($output, 'plain-note'))->toContain('  web        skipped: no #[Expose]', '  agents     skipped: no #[Expose]', '  mcp        skipped: no #[Expose]')
-            ->and(actionBlock($output, 'delete-note'))->toContain('  effect     destructive', '  agents     skipped: effect destructive: offered to agents only when #[Expose(agents: [...])] names a toolset', '  mcp        skipped: effect destructive: MCP has no confirmation step');
+            ->and(actionBlock($output, 'delete-note'))->toContain('  effect     destructive', '  agents     skipped: effect destructive: offered to agents only when #[Expose(agents: [...])] names a toolset', '  mcp        skipped: effect destructive: offered to MCP only with #[Expose(mcp: \'confirm\')], which waits for the person on every call');
     });
 
     it('lists a hand-written route to an action exposed nowhere', function () {

@@ -254,10 +254,11 @@ final class Entry
 
     /**
      * The snapshot row. "initializes" is there only when it lists a table, and "additive" and "open_world" only when
-     * set, so no other action's row changes, and adding one is a reviewed diff. The title is no exposure decision, so
-     * it is never there.
+     * set, so no other action's row changes, and adding one is a reviewed diff. "mcp" reads "confirm" for an action
+     * MCP serves only after the person confirms each call, true or false for every other. The title is no exposure
+     * decision, so it is never there.
      *
-     * @return array{class: string, effect: string|null, web: bool, agents: list<string>, mcp: bool, tenant_scoped: bool, initializes?: list<string>, additive?: true, open_world?: true}
+     * @return array{class: string, effect: string|null, web: bool, agents: list<string>, mcp: bool|'confirm', tenant_scoped: bool, initializes?: list<string>, additive?: true, open_world?: true}
      */
     public function toSnapshot(): array
     {
@@ -266,7 +267,7 @@ final class Entry
             'effect' => $this->effect?->value,
             'web' => $this->allows(Surface::Http),
             'agents' => $this->toolsets,
-            'mcp' => $this->allows(Surface::Mcp),
+            'mcp' => $this->confirmsOnMcp() ? 'confirm' : $this->allows(Surface::Mcp),
             'tenant_scoped' => $this->tenantScoped,
             ...($this->initializes === [] ? [] : ['initializes' => $this->initializes]),
             ...($this->additive ? ['additive' => true] : []),
@@ -280,6 +281,16 @@ final class Entry
     public function allows(Surface $surface): bool
     {
         return in_array($surface, $this->surfaces, true);
+    }
+
+    /**
+     * Whether MCP serves the action only after the person confirms each call: a Destructive or External action whose
+     * #[Expose(mcp: 'confirm')] opened MCP, the only way such an action opens it. Derived from the surfaces and the
+     * effect, so the manifest stores nothing new.
+     */
+    public function confirmsOnMcp(): bool
+    {
+        return $this->allows(Surface::Mcp) && $this->effect?->isModelSafe() === false;
     }
 
     /**

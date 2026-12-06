@@ -24,6 +24,7 @@ use AgenticActions\Feed\ChangesController;
 use AgenticActions\Http\ActionRequest;
 use AgenticActions\Http\RestRegistrar;
 use AgenticActions\Mcp\McpMount;
+use AgenticActions\Mcp\McpTool;
 use AgenticActions\Mcp\TenantArgument;
 use AgenticActions\MissingContext;
 use AgenticActions\OAuth\Discovery;
@@ -186,6 +187,7 @@ final class Checks
             ...$this->abilities(),
             ...$this->mcp($subjects, $routes),
             ...$this->tenantArgument($subjects),
+            ...$this->mcpNever($scan),
             ...$this->oauth($subjects),
             ...$this->cacheStore($subjects),
             ...$this->tables($scan, $subjects),
@@ -1279,9 +1281,9 @@ final class Checks
     }
 
     /**
-     * Summary: an action a person confirms that agents are offered input for, whose card cannot say what the call acts
-     * on (no approvalSummary()), or could show a record authorize() never checked (an input-free authorize()). Key
-     * presence counts, whatever the key is named.
+     * Summary: an action a person confirms that agents or MCP clients are offered input for, whose card cannot say what
+     * the call acts on (no approvalSummary()), or could show a record authorize() never checked (an input-free
+     * authorize()). Key presence counts, whatever the key is named.
      *
      * @param  list<Subject>  $subjects
      * @return list<Finding>
@@ -1290,14 +1292,20 @@ final class Checks
     {
         $findings = [];
 
-        foreach (self::confirmed($subjects) as $subject) {
+        foreach ($subjects as $subject) {
+            $agents = self::confirmed([$subject]) !== [];
+
+            if (! $agents && ! $subject['entry']->confirmsOnMcp()) {
+                continue;
+            }
+
             $keys = array_map(strval(...), array_keys((array) ($this->advertisedNode($subject['action'])['properties'] ?? [])));
 
             if ($keys === []) {
                 continue;
             }
 
-            $offered = "{$subject['entry']->class}: agents are offered [".implode(', ', $keys).'], and a person confirms this action on a card, but ';
+            $offered = "{$subject['entry']->class}: ".($agents ? 'agents' : 'MCP clients').' are offered ['.implode(', ', $keys).'], and a person confirms this action on a card, but ';
 
             if (! self::overrides($subject['reflection'], 'approvalSummary')) {
                 $findings[] = self::fail('Summary', $offered.'approvalSummary() is not written, so the card cannot say what the call acts on. Build it from the validated input and the record authorize() allowed (https://agentic-actions.com/copilot#confirmations).');
@@ -1722,6 +1730,11 @@ final class Checks
             if ($reason === 'agentic-actions.mcp.tenant_path is null') {
                 $findings[] = self::warn('MCP route', "{$class} is tenant-scoped and allows MCP, but agentic-actions.mcp.tenant_path is null, so no MCP client can reach it. Set a tenant path such as mcp/t/{{$parameter}}.");
             }
+
+            // A confirmed action's call carries its code in "confirm", which would shadow a field of that name.
+            if ($subject['entry']->confirmsOnMcp() && array_key_exists(McpTool::CONFIRM, (array) ($this->advertisedNode($subject['action'])['properties'] ?? []))) {
+                $findings[] = self::fail('MCP confirm', "{$class}: MCP confirms each of its calls with a code in the \"".McpTool::CONFIRM.'" argument, which its agent input also declares, so MCP clients cannot send that field. Rename the field.');
+            }
         }
 
         $url = (string) config('agentic-actions.mcp.url');
@@ -1799,6 +1812,42 @@ final class Checks
 
             if ($entry->tenantScoped && array_key_exists($name, $properties)) {
                 $findings[] = self::fail('MCP tenant argument', "{$entry->class} has an input field [{$name}], the name the base MCP path gives the tenant argument, so it is not available there. Rename the field, or the argument.");
+            }
+        }
+
+        return $findings;
+    }
+
+    /**
+     * MCP never: an entry of agentic-actions.mcp.never that is not a discovered action's name or class (a typo would
+     * otherwise keep nothing off MCP), or that names an action whose #[Expose] asks for MCP by name (mcp: true or
+     * 'confirm'), which the list contradicts. A bare #[Expose] asks for nothing by name, so the list may take it off.
+     *
+     * @return list<Finding>
+     */
+    private function mcpNever(Scan $scan): array
+    {
+        $never = config('agentic-actions.mcp.never', []);
+
+        if (! is_array($never)) {
+            return [self::fail('MCP never', 'agentic-actions.mcp.never must be a list of action names or classes.')];
+        }
+
+        $findings = [];
+
+        foreach ($never as $value) {
+            $named = is_string($value) ? array_filter($scan->actions, fn (Entry $entry): bool => in_array(ltrim($value, '\\'), [$entry->name, $entry->class], true)) : [];
+
+            if ($named === []) {
+                $findings[] = self::fail('MCP never', 'agentic-actions.mcp.never names ['.(is_string($value) ? $value : get_debug_type($value)).'], which is no discovered action\'s name or class, so it keeps nothing off MCP. Fix the name, or remove it.');
+            }
+
+            foreach ($named as $entry) {
+                $mcp = ((new ReflectionClass($entry->class))->getAttributes(Expose::class)[0] ?? null)?->newInstance()->mcp;
+
+                if ($mcp === true || $mcp === Expose::CONFIRM) {
+                    $findings[] = self::fail('MCP never', "{$entry->class}: its #[Expose] names mcp, but agentic-actions.mcp.never names it, so MCP never serves it. Remove mcp from its #[Expose], or remove it from mcp.never.");
+                }
             }
         }
 
@@ -1980,7 +2029,9 @@ final class Checks
             default => null,
         };
 
-        $confirmations = self::confirmed($subjects, asking: true) === [] || in_array($driver, ['database', 'redis', 'memcached', 'dynamodb'], true) ? null : match ($driver) {
+        $waits = self::confirmed($subjects, asking: true) !== [] || array_filter($subjects, fn (array $subject): bool => $subject['entry']->confirmsOnMcp()) !== [];
+
+        $confirmations = ! $waits || in_array($driver, ['database', 'redis', 'memcached', 'dynamodb'], true) ? null : match ($driver) {
             'array', 'null' => "Confirmations and forms are kept in the [{$store}] cache store, which forgets them after each request, so every answer is refused. Use a database, redis, memcached or dynamodb store.",
             'apc', 'session', 'storage' => "Confirmations and forms are kept in the [{$store}] cache store ({$driver}), which cannot hold a lock, so every answer is refused. Use a database, redis, memcached or dynamodb store.",
             default => "Confirmations and forms are kept in the [{$store}] cache store ({$driver}). An answer is single-use only on a database, redis, memcached or dynamodb store every server shares. Use one of those.",

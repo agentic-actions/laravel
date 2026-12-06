@@ -67,6 +67,13 @@ it('refuses as not found, running nothing, what the listing never shows', functi
 })->with([
     'a class that does not allow MCP' => [fn (): Outcome => mcpDoorRun(RefusingNote::class, [], ActionContext::mcp($this->user, null))],
     'a Destructive action, whatever the token grants' => [fn (Post $post): Outcome => mcpDoorRun(DeleteNote::class, ['note' => $post->id], ActionContext::mcp($this->user, null))],
+    'an action mcp.never names, by name or class' => [function (): Outcome {
+        config(['agentic-actions.mcp.never' => ['create-note']]);
+        $byName = mcpDoorRun(CreateNote::class, ['title' => 'Hi', 'body' => 'x'], ActionContext::mcp($this->user, null));
+        config(['agentic-actions.mcp.never' => ['\\'.CreateNote::class]]);
+
+        return $byName->kind() === OutcomeKind::NotFound ? mcpDoorRun(CreateNote::class, ['title' => 'Hi', 'body' => 'x'], ActionContext::mcp($this->user, null)) : $byName;
+    }],
     'any action while surfaces.mcp is off' => [function (): Outcome {
         config(['agentic-actions.surfaces.mcp' => false]);
 

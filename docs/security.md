@@ -50,7 +50,7 @@ These cover the MCP server the package mounts. See [MCP](mcp.md) for the recipe 
 
 - A token bound to a tenant reaches only that tenant's path, and the tenant path serves only tenant-scoped actions, so a bound token never reaches an account-level action. An unknown tenant and a tenant the person does not belong to answer the same empty tool list, with the same instructions in the same language.
 
-- Destructive and External actions are never listed or run over MCP.
+- A Destructive or External action is listed and run over MCP only when its `#[Expose]` says `mcp: 'confirm'`, only for a token that names its ability (never an OAuth connection's), and each call runs only after the person confirms that one call. A client that shows forms asks the person itself. Any other client gets a one-time code bound to the bearer token, person, tenant, action and arguments, good for one run within `mcp.confirm_ttl` seconds and spent by any call it does not fit; that code passes through the client's model, so it proves which call was described, not that a person read the card. `mcp.never` keeps the actions it names off MCP whatever their `#[Expose]` says, and the MCP door refuses them as not found.
 
 - MCP tools advertise exactly what agents are offered: forbidden keys never appear, arguments are cut to what was advertised, and `agentSchema()` input is translated by `fromAgent()`.
 
@@ -152,7 +152,7 @@ These cover [datasets](data.md#datasets), where a model chooses the question and
 
 These cover an agent's Destructive and External calls. See [confirmations](copilot.md#confirmations) for the recipe they assume.
 
-- An agent runs a Destructive or External action only after a person confirms that one call, and only an agent whose conversations laravel/ai stores is ever offered one. MCP clients are never offered one.
+- An agent runs a Destructive or External action only after a person confirms that one call, and only an agent whose conversations laravel/ai stores is ever offered one. An MCP client is offered one only when the action says `mcp: 'confirm'` (see [MCP](#mcp)).
 
 - An agent cannot switch the confirmation off.
 

@@ -80,7 +80,7 @@ protected string $name = 'admin-create-post';
 ### MisconfiguredExposure
 
 ```text
-App\Actions\DeletePost: mcp: effect destructive: MCP has no confirmation step
+App\Actions\DeletePost: mcp: effect destructive: offered to MCP only with #[Expose(mcp: 'confirm')], which waits for the person on every call
 ```
 
 An `#[Expose]` names a surface on purpose, and the rules refuse it there. Each line reads `{class}: {surface}: {reason}`:
@@ -89,7 +89,8 @@ An `#[Expose]` names a surface on purpose, and the rules refuse it there. Each l
 |---|---|
 | `effect undeclared` | set `$effect` |
 | `no description` | set `$description`; agents and MCP need one |
-| `effect destructive: MCP has no confirmation step` (or `external`) | remove `mcp: true`; MCP never reaches Destructive or External actions |
+| `effect destructive: offered to MCP only with #[Expose(mcp: 'confirm')], …` (or `external`) | write `mcp: 'confirm'` to have the person confirm each MCP call ([Confirmed actions](mcp.md#confirmed-actions)), or remove `mcp: true` |
+| `mcp: 'confirm' is for a Destructive or External action; …` | write `mcp: true` on a Read or Write |
 | `laravel/ai is not installed` | `composer require laravel/ai`, or remove `agents:` |
 | `laravel/ai is installed only as a dev requirement: move it to "require"` | move it from `require-dev` to `require` |
 | `agentSchema(): …` | remove `web: true` and write that route yourself, or replace `agentSchema()` with `requiredForAgents()` |

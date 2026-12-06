@@ -6,14 +6,14 @@ The package serves your actions to MCP clients, such as Claude Code, Cursor and 
 
 One tool per action whose `#[Expose]` allows MCP. MCP follows the rules agents follow, and does not need laravel/ai:
 
-| Effect, description | bare `#[Expose]` | `#[Expose(mcp: true)]` |
-|---|---|---|
-| Read or Write, with a description | listed | listed |
-| Read or Write, no description | skipped: "no description" | error: `mcp: no description` |
-| Destructive or External | never listed, never run: MCP has no confirmation step | error, same reason |
-| no effect | error: `mcp: effect undeclared` | error, same reason |
+| Effect, description | bare `#[Expose]` | `#[Expose(mcp: true)]` | `#[Expose(mcp: 'confirm')]` |
+|---|---|---|---|
+| Read or Write, with a description | listed | listed | error: a Read or Write takes `mcp: true` |
+| Read or Write, no description | skipped: "no description" | error: `mcp: no description` | error, same as `mcp: true` |
+| Destructive or External | skipped: offered only with `mcp: 'confirm'` | error, same reason | listed; each call waits for the person ([Confirmed actions](#confirmed-actions)) |
+| no effect | error: `mcp: effect undeclared` | error, same reason | error, same reason |
 
-`#[Expose(web: true)]` or `#[Expose(agents: [...])]` without `mcp: true` keeps an action off MCP. `php artisan actions:list` shows every decision on its `mcp` line.
+`#[Expose(web: true)]` or `#[Expose(agents: [...])]` without `mcp` keeps an action off MCP, and [`mcp.never`](#keep-an-action-off-mcp) keeps one off whatever its `#[Expose]` says. `php artisan actions:list` shows every decision on its `mcp` line.
 
 A tool is named as the action (`create-post`), with its description and the input agents are offered: `agentSchema()` when the action has one, otherwise `schema()`, with the fields `requiredForAgents()` names required, minus the keys the call fixes. Keys the [forbidden-key rules](security.md) hide are never offered, and an action that would offer one is not listed. Arguments are cut to the advertised schema before anything reads them, and `agentSchema()` input goes through `fromAgent()`, exactly as for an agent.
 
@@ -129,7 +129,7 @@ The abilities are the ones HTTP uses, read through the same `ReadsTokenGrants` r
 | `actions:write` | Write actions |
 | `tenant:{key}` | only that tenant's path, by the tenant's primary key |
 
-Over MCP an ability counts only when the token lists it by name. `*` never counts, and a session grants nothing, so a Sanctum token made with `createToken()`'s default `['*']` lists no tools. `actions:destructive` and `actions:external` reach nothing over MCP, which has no confirmation step. Passport tokens are read by default, on the MCP URL of their [connection](#what-a-connection-reaches) only. A JWT or API-key guard works once you bind your own reader ([recipe](recipes.md#a-token-reader-for-a-jwt-or-api-key-guard)).
+Over MCP an ability counts only when the token lists it by name. `*` never counts, and a session grants nothing, so a Sanctum token made with `createToken()`'s default `['*']` lists no tools. `actions:destructive` and `actions:external` reach only the [confirmed actions](#confirmed-actions), each call after the person confirms it. Passport tokens are read by default, on the MCP URL of their [connection](#what-a-connection-reaches) only. A JWT or API-key guard works once you bind your own reader ([recipe](recipes.md#a-token-reader-for-a-jwt-or-api-key-guard)).
 
 An MCP token authenticates on its guard everywhere, so it also reaches your other routes on that guard. `actions:check` warns about each one that checks no ability, such as the `GET api/user` route `install:api` adds. Give those routes `abilities:` middleware, or delete them.
 
@@ -210,11 +210,53 @@ An action with [`$askForMissing`](asking.md) asks over MCP too, when the client 
 - The request state is encrypted and authenticated with your app's key (`APP_KEY`; keep the old one in `APP_PREVIOUS_KEYS` when you rotate it) and lasts `approvals.ttl` seconds (1800 by default). It binds the credential (the request's bearer token, whichever guard reads it: a Sanctum token, an OAuth access token or your own), the person, the tenant, the tool, the call's arguments and the form, and holds none of the person's values. A guard that reads its credential from anywhere but the `Authorization: Bearer` header binds the person alone. It needs no cache store.
 - A state that does not decrypt to the package's own gets JSON-RPC error -32602 and runs nothing. A state that has expired, or was made for another bearer token, person, tenant, tool, arguments or form, is set aside, and the client gets a fresh form for its own call. The form counts `ask()`'s choices and defaults, so keep them stable between requests: a default that changes on every request, such as a timestamp or a random suggestion, never verifies, and the client gets a fresh form each time.
 - A state is not spent by its retry. Sent again in time, it runs the action again, through every check, as the token could by sending those values in a call of its own.
-- Destructive and External actions are still never listed, so they never ask. A read-only token still reaches no Write, and a token bound to a tenant still reaches only that tenant.
+- A [confirmed](#confirmed-actions) Destructive or External action never asks for fields: its form is the confirmation. A read-only token still reaches no Write, and a token bound to a tenant still reaches only that tenant.
 
 In form mode everything in the form reaches the client: `ask()`'s defaults (a value from the person's profile, say), its choices (such as the tenant's members), the values already given on a form asked again, and your rules' messages. The client may pass them to its model, or fill the form with no person looking. `ask()` runs with the call's context, so check `$context->surface === Surface::Mcp` there to leave a profile default out over MCP. Treat an answer over MCP as the client's, as you treat its call: the package knows which token sent it, not who typed it.
 
 Which clients show the form, as of 26 September 2026: the MCP Inspector 2.8.0's web page does, on a server it connects to with the modern protocol era (`--protocol-era modern`; its default for a server named on the command line is legacy, which gets the refusal). The official TypeScript client, `@modelcontextprotocol/client` 2.1.0, answers it through its `elicitation/create` handler when it negotiates 2026-07-28. The Inspector's CLI, laravel/mcp 1.0.1's client and clients on the `initialize` handshake, such as Claude Desktop through `mcp-remote` 0.14, get the refusal.
+
+## Confirmed actions
+
+A Destructive or External action reaches MCP only when its `#[Expose]` says `mcp: 'confirm'`. Each call then runs only after the person confirms that one call, as that person, through every check a call runs. A bare `#[Expose]` and `mcp: true` never open one, and `actions:check` fails `mcp: 'confirm'` on a Read or Write, which takes `mcp: true`.
+
+```php
+#[Expose(agents: ['default'], mcp: 'confirm')]
+final class DeletePost extends Action
+{
+    protected ?Effect $effect = Effect::Destructive;
+
+    public function approvalSummary(ActionContext $context, ValidatedInput $input): array
+    {
+        return ['Post' => $context->find(Post::class, $input->integer('post'))->title];
+    }
+
+    // schema(), authorize(ActionContext $context, ValidatedInput $input), handle()
+}
+```
+
+The tool is listed for a token that names the effect's ability (`actions:destructive` or `actions:external`), keeps `destructiveHint`, adds `openWorldHint` for an External action, and takes one more argument, `confirm`, which the model leaves out. The person confirms the card agents show, built on the server from the validated input: `approvalReason()`'s sentence and `approvalSummary()`'s rows ([confirmations](copilot.md#confirmations)). `actions:check` holds a confirmed action to the same Summary row as one an agent is offered, and fails one whose own input has a field named `confirm`.
+
+- **A client that shows forms**, as in [Asking over MCP](#asking-over-mcp), gets an `InputRequiredResult` whose `elicitation/create` request holds an empty form and the card as its message. Accept runs the call once. Decline runs nothing, and the model reads that the person declined; cancel runs nothing either. The request state is single use: an accept sent again, or with another token, runs nothing and gets a fresh confirmation.
+- **Every other client** gets an error result on its first call: a sentence telling the model to ask the person, with a one-time code, and the card as data after a line of three dashes. When the person agrees, the model calls again with the same arguments and `confirm` set to the code. The code runs that call once, within `mcp.confirm_ttl` seconds (600 by default), for the same bearer token, person, tenant, action and arguments. A code sent with any other call runs nothing and is spent, and a wrong, expired or used code runs nothing; the answer says so without saying which.
+- A call that would be refused as it stands, such as one your rules or `authorize()` refuse, gets that refusal at once, with no confirmation.
+- On the base path in stores mode, every sentence, and the form's message, names the store.
+- Codes and request states are single-use claims in your cache store, as agents' confirmations are, so use a database, redis, memcached or dynamodb store every server shares; `actions:check` warns otherwise.
+- An OAuth connection holds read and write only, so only a token that names the ability, such as a Sanctum token, reaches a confirmed action.
+
+With the code, the person's answer passes through the client's model: the package knows the call is the one the card described, not that a person read it. A model that ignores the server's instructions can send the code back unasked. Use `mcp: 'confirm'` where that is acceptable, and prefer clients that show forms.
+
+### Keep an action off MCP
+
+`mcp.never` lists actions MCP never lists or runs, by name (`delete-post`) or class, whatever their `#[Expose]` says. A call names no such tool, and the MCP door refuses it as not found. Use it for an action a bare `#[Expose]` would otherwise put on MCP:
+
+```php
+'mcp' => [
+    'never' => ['export-posts', App\Actions\InviteMember::class],
+],
+```
+
+`actions:check` fails an entry that names no discovered action, and an entry naming an action whose `#[Expose]` asks for MCP (`mcp: true` or `mcp: 'confirm'`): remove one or the other.
 
 ## Throttle
 
@@ -421,7 +463,8 @@ Write the header with no space after the colon and keep the value in `env`, as a
 ### What the client can and cannot do
 
 - It lists and calls the Read and Write actions whose `#[Expose]` allows MCP, as the token's person, inside the URL's tenant, within the token's abilities, and never more than the person could do in the app.
-- It never sees Destructive or External actions, ids an action does not advertise, or keys the forbidden-key rules hide.
+- It reaches a Destructive or External action only when the action says `mcp: 'confirm'` and the token names its ability, and runs each call only after the person confirms it ([Confirmed actions](#confirmed-actions)).
+- It never sees ids an action does not advertise, keys the forbidden-key rules hide, or an action `mcp.never` names.
 - When it can show a form, it answers the forms of actions with `$askForMissing`, and sees what those forms hold.
 - It is throttled per person: all of one person's tokens and tenant URLs share one budget.
 - The writes it makes reach the person's open pages, and those of everyone else in the tenant, within one feed poll.
@@ -533,7 +576,7 @@ The package refuses, with one and the same 403 page, an unknown tenant or one th
 
 ### What a connection reaches
 
-- The client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved (the base path or one tenant's path), within the read and write abilities they approved. It never reaches a Destructive or External action.
+- The client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved (the base path or one tenant's path), within the read and write abilities they approved. It never reaches a Destructive or External action, confirmed or not.
 - It is a Passport token. Like any Passport token, it signs the person in on every route of a Passport guard, so your own `auth:api` routes check a scope (`scope:…` or `scopes:…` middleware) or leave that guard. `actions:check` fails an unscoped one while registration is open.
 - One URL per client and person. Approving the same client for another URL moves the connection there, and every token and code it held for the earlier URL stops working.
 - Approving revokes every token, refresh token and unused code the client held for the person before, so the connection's tokens all come from that approval.

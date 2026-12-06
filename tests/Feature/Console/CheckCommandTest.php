@@ -62,6 +62,10 @@ use Tests\Fixtures\Initialize\InitializingWrite;
 use Tests\Fixtures\Initialize\OwnInitialize;
 use Tests\Fixtures\Initialize\OwnInitializeOnWrite;
 use Tests\Fixtures\Initialize\ShowShareLink;
+use Tests\Fixtures\Mcp\Actions\McpTeamRead;
+use Tests\Fixtures\Mcp\Confirm\ConfirmDeletePost;
+use Tests\Fixtures\Mcp\Confirm\ConfirmRead;
+use Tests\Fixtures\Mcp\Confirm\ConfirmShadowed;
 use Tests\Fixtures\Mcp\Extra\McpAddPost;
 use Tests\Fixtures\Misconfigured\NoAuthorize;
 use Tests\Fixtures\Misconfigured\UndeclaredEffect;
@@ -718,6 +722,38 @@ describe('other rows', function () {
         'an action' => [[CreateNote::class]],
         'agents that defer toolsets' => [[CreateNote::class, DeferringDesk::class, SearchDesk::class]],
     ]);
+});
+
+describe('the MCP confirm and never rows', function () {
+    it('fails mcp: \'confirm\' on a Read, and passes it on a Destructive action', function () {
+        expect(inRow(findingsFor([ConfirmDeletePost::class, ConfirmRead::class]), 'Exposure'))->toBe([
+            ['fail', 'Exposure', ConfirmRead::class.': mcp: mcp: \'confirm\' is for a Destructive or External action; a read action takes mcp: true'],
+        ]);
+    });
+
+    it('fails a confirmed action whose input declares the confirm argument, and passes one that does not', function () {
+        expect(inRow(findingsFor([ConfirmDeletePost::class, ConfirmShadowed::class]), 'MCP confirm'))->toBe([
+            ['fail', 'MCP confirm', ConfirmShadowed::class.': MCP confirms each of its calls with a code in the "confirm" argument, which its agent input also declares, so MCP clients cannot send that field. Rename the field.'],
+        ]);
+    });
+
+    it('fails a confirmed action\'s card that cannot say what an MCP call acts on, and passes a full one', function () {
+        $offered = ConfirmShadowed::class.': MCP clients are offered [confirm], and a person confirms this action on a card, but ';
+
+        expect(inRow(findingsFor([ConfirmDeletePost::class, ConfirmShadowed::class]), 'Summary'))->toBe([
+            ['fail', 'Summary', $offered.'approvalSummary() is not written, so the card cannot say what the call acts on. Build it from the validated input and the record authorize() allowed (https://agentic-actions.com/copilot#confirmations).'],
+            ['fail', 'Summary', $offered.'authorize() does not take ValidatedInput, so the card could show a record the person may not read. Check it in authorize(ActionContext $context, ValidatedInput $input).'],
+        ]);
+    });
+
+    it('fails an mcp.never entry that names an action whose #[Expose] names mcp, or no action, and passes one under a bare #[Expose]', function () {
+        config(['agentic-actions.mcp.never' => ['confirm-delete-post', McpTeamRead::class, 'remove-every-post']]);
+
+        expect(inRow(findingsFor([ConfirmDeletePost::class, McpTeamRead::class]), 'MCP never'))->toEqualCanonicalizing([
+            ['fail', 'MCP never', ConfirmDeletePost::class.': its #[Expose] names mcp, but agentic-actions.mcp.never names it, so MCP never serves it. Remove mcp from its #[Expose], or remove it from mcp.never.'],
+            ['fail', 'MCP never', 'agentic-actions.mcp.never names [remove-every-post], which is no discovered action\'s name or class, so it keeps nothing off MCP. Fix the name, or remove it.'],
+        ]);
+    });
 });
 
 describe('the effect row', function () {

@@ -3,6 +3,7 @@
 namespace AgenticActions\Mcp;
 
 use AgenticActions\ActionContext;
+use AgenticActions\Approvals\ApprovalCard;
 use AgenticActions\Approvals\ApprovalTicket;
 use AgenticActions\Effect;
 use AgenticActions\Elicitation\Form;
@@ -28,20 +29,27 @@ use Throwable;
 final class McpTool extends Tool
 {
     /**
+     * The argument a confirmed action's call carries its confirmation code in.
+     */
+    public const CONFIRM = 'confirm';
+
+    /**
      * Create the tool from a listed entry, for this caller.
      *
      * @param  string|null  $argument  the tenant argument it takes on the base path (mcp.tenant_argument), or null
      * @param  string|null  $tenant  the name of the tenant a call runs in, which its answers name; null when listing
      * @param  Form|null  $form  the form whose answer this call carries (filled()); null on every other call
      * @param  array<string, mixed>  $values  that answer's content(), which runs over the client's arguments
+     * @param  ApprovalTicket|null  $ticket  the confirmation this call carries (confirmed()); null on every other call
      */
     public function __construct(
         private readonly Entry $entry,
-        private readonly ActionContext $context,
+        public readonly ActionContext $context,
         private readonly ?string $argument = null,
         public readonly ?string $tenant = null,
         private readonly ?Form $form = null,
         private readonly array $values = [],
+        private readonly ?ApprovalTicket $ticket = null,
     ) {
         $this->name = $entry->name;
         $this->title = $entry->title ?? Str::headline($entry->name);
@@ -56,12 +64,44 @@ final class McpTool extends Tool
     public function schema(JsonSchema $schema): array
     {
         $types = app(AdvertisedSchema::class)->types($this->entry->action(), $schema, $this->context);
+        $locale = (string) config('app.locale');
 
-        // The same optional property for every caller, so a client that keeps one list keeps it for everyone.
-        return $this->argument === null ? $types : [
-            $this->argument => $schema->string()->description(TenantArgument::translate('argument', [], (string) config('app.locale'))),
+        // The same optional properties for every caller, so a client that keeps one list keeps it for everyone.
+        return [
+            ...($this->argument === null ? [] : [$this->argument => $schema->string()->description(TenantArgument::translate('argument', [], $locale))]),
             ...$types,
+            ...($this->confirms() ? [self::CONFIRM => $schema->string()->description((string) trans('agentic-actions::mcp.confirm_argument', [], $locale))] : []),
         ];
+    }
+
+    /**
+     * Whether each call waits for the person's confirmation: a Destructive or External action #[Expose(mcp: 'confirm')]
+     * opened.
+     */
+    public function confirms(): bool
+    {
+        return $this->entry->confirmsOnMcp();
+    }
+
+    /**
+     * What the person confirms for this call, or null when it runs or is refused as it is (nothing then runs without
+     * a claim): Runner::preview() on the MCP door, for a confirmed action only.
+     *
+     * @param  array<string, mixed>  $arguments
+     */
+    public function card(array $arguments): ?ApprovalCard
+    {
+        $card = $this->confirms() ? app(Runner::class)->preview($this->entry, $this->own($arguments), $this->context, [], Door::Mcp) : null;
+
+        return $card instanceof ApprovalCard ? $card : null;
+    }
+
+    /**
+     * The same tool, run on the ticket naming the claim the person's confirmation minted, which step 8 takes once.
+     */
+    public function confirmed(ApprovalTicket $ticket): self
+    {
+        return new self($this->entry, $this->context, $this->argument, $this->tenant, null, [], $ticket);
     }
 
     /**
@@ -126,7 +166,8 @@ final class McpTool extends Tool
     }
 
     /**
-     * The client's arguments without the tenant argument, which only chose the tenant.
+     * The client's arguments without the tenant argument, which only chose the tenant, and without the confirmation
+     * code, which only named the claim.
      *
      * @param  array<string, mixed>  $arguments
      * @return array<string, mixed>
@@ -135,6 +176,10 @@ final class McpTool extends Tool
     {
         if ($this->argument !== null) {
             unset($arguments[$this->argument]);
+        }
+
+        if ($this->confirms()) {
+            unset($arguments[self::CONFIRM]);
         }
 
         return $arguments;
@@ -146,7 +191,11 @@ final class McpTool extends Tool
     public function handle(Request $request): Response
     {
         try {
-            $context = $this->form === null ? $this->context : $this->context->withApproval(new ApprovalTicket(null, null, $this->form));
+            $context = match (true) {
+                $this->form !== null => $this->context->withApproval(new ApprovalTicket(null, null, $this->form)),
+                $this->ticket !== null => $this->context->withApproval($this->ticket),
+                default => $this->context,
+            };
             $arguments = $this->own($this->form?->merge($request->all(), $this->values) ?? $request->all());
             $outcome = app(Runner::class)->run($this->entry, $arguments, $context, Door::Mcp);
             $sentence = $this->named(($this->form === null ? '' : $this->form->filled($this->values).' ').$outcome->forModel());
