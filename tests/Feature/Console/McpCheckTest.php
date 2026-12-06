@@ -234,6 +234,88 @@ describe('the MCP route', function () {
     });
 });
 
+describe('the base path on its own host', function () {
+    beforeEach(function () {
+        config(['agentic-actions.mcp.url' => 'https://mcp.example.com', 'agentic-actions.mcp.path' => 'mcp']);
+    });
+
+    it('passes the package\'s routes bound to the host of mcp.url, beside an app route bound to another host', function () {
+        Route::domain('localhost')->post('mcp', fn () => 'mine');
+        McpRoutes::mount('mcp', domain: 'mcp.example.com');
+
+        expect(mcpFindings([CreateNote::class], 'MCP route', 'MCP URL'))->toBe([]);
+    });
+
+    it('fails an app route that answers on every host, naming it and the fix', function () {
+        Route::post('mcp', fn () => 'mine')->name('assistant');
+
+        expect(mcpFindings([CreateNote::class], 'MCP route'))->toBe([
+            ['fail', 'MCP route', 'The route [POST mcp] (assistant) answers on every host, so it holds [mcp] on mcp.example.com and the package did not mount there. Bind it to your app\'s host with Route::domain(), or move it.'],
+        ]);
+    });
+
+    it('fails an app route bound to the host of mcp.url as it fails one at the path', function () {
+        Route::domain('mcp.example.com')->post('mcp', fn () => 'mine');
+
+        expect(mcpFindings([CreateNote::class], 'MCP route'))->toBe([
+            ['fail', 'MCP route', "The route [POST mcp.example.com/mcp] is not the package's MCP server, so the package did not mount there. Move that route, or set agentic-actions.mcp.path (or tenant_path)."],
+        ]);
+    });
+
+    it('warns when only an app route on another host, or the package\'s route cached for another host, is there', function (?string $domain, bool $package) {
+        if ($package) {
+            McpRoutes::mount('mcp', domain: $domain);
+        } else {
+            Route::domain((string) $domain)->post('mcp', fn () => 'mine');
+        }
+
+        expect(mcpFindings([CreateNote::class], 'MCP route'))->toBe([
+            ['warn', 'MCP route', 'Nothing answers POST [mcp] on mcp.example.com. After changing MCP settings, run php artisan route:cache again and reload PHP-FPM.'],
+        ]);
+    })->with([
+        'an app route on the app\'s host' => ['localhost', false],
+        'the package\'s route on every host' => [null, true],
+        'the package\'s route on an older host' => ['old.example.com', true],
+    ]);
+
+    it('fails an mcp.url that is not an absolute http(s) origin, and checks no route at the base path', function (string $url) {
+        config(['agentic-actions.mcp.url' => $url]);
+
+        expect(mcpFindings([CreateNote::class], 'MCP URL', 'MCP route'))->toBe([
+            ['fail', 'MCP URL', "agentic-actions.mcp.url [{$url}] must be an absolute http(s) origin, a scheme and a host with no path, query or fragment, such as https://mcp.example.com."],
+        ]);
+    })->with([
+        'no scheme' => 'mcp.example.com',
+        'another scheme' => 'ftp://mcp.example.com',
+        'a path' => 'https://mcp.example.com/mcp',
+        'a query' => 'https://mcp.example.com/?x=1',
+        'a fragment' => 'https://mcp.example.com#top',
+        'credentials' => 'https://user:secret@mcp.example.com',
+        'a space' => 'https://mcp example.com',
+    ]);
+
+    it('passes an origin with a trailing slash, capitals or a port', function (string $url) {
+        config(['agentic-actions.mcp.url' => $url]);
+        McpRoutes::mount('mcp', domain: 'mcp.example.com');
+
+        expect(mcpFindings([CreateNote::class], 'MCP URL', 'MCP route'))->toBe([]);
+    })->with(['https://mcp.example.com/', 'https://MCP.example.com:8443']);
+
+    it('warns for plain http outside the local and testing environments', function () {
+        config(['agentic-actions.mcp.url' => 'http://mcp.example.com']);
+        McpRoutes::mount('mcp', domain: 'mcp.example.com');
+
+        $testing = mcpFindings([CreateNote::class], 'MCP URL');
+
+        $this->app['env'] = 'production';
+
+        expect($testing)->toBe([])
+            ->and(mcpFindings([CreateNote::class], 'MCP URL'))->toBe([
+                ['warn', 'MCP URL', 'agentic-actions.mcp.url [http://mcp.example.com] is plain http, so MCP tokens cross the network readable. Serve the base path over https.'],
+            ]);
+    });
+});
+
 describe('token routes', function () {
     it('warns about a route on the MCP guard that checks no ability', function () {
         McpRoutes::mount('mcp/actions');

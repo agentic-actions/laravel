@@ -15,6 +15,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Routing\Route as RoutingRoute;
 use Illuminate\Support\Facades\Route;
 use Laravel\Mcp\Facades\Mcp;
 use Laravel\Mcp\Server\Middleware\AddWwwAuthenticateHeader;
@@ -48,14 +49,14 @@ final class McpMount
     public function mount(): void
     {
         if (self::unmounted(false) === null) {
-            $this->web((string) config('agentic-actions.mcp.path'), self::ROUTE, []);
+            $this->web((string) config('agentic-actions.mcp.path'), self::ROUTE, [], self::origin());
         }
 
         if (config('agentic-actions.tenant.model') !== null && self::unmounted(true) === null) {
             $pattern = self::tenantPattern();
             $parameter = (string) config('agentic-actions.tenant.parameter');
 
-            $this->web((string) config('agentic-actions.mcp.tenant_path'), self::TENANT_ROUTE, $pattern === null ? [] : [$parameter => $pattern]);
+            $this->web((string) config('agentic-actions.mcp.tenant_path'), self::TENANT_ROUTE, $pattern === null ? [] : [$parameter => $pattern], null);
         }
 
         // A name set after the route joined the collection is missing from the lookups when an earlier booted
@@ -85,15 +86,52 @@ final class McpMount
     }
 
     /**
-     * The package MCP route a URL on this app names, as [route name, tenant segment or null], or null: the URL starts
-     * with this app's scheme, host and port, holds no fragment, and its path matches the base or the tenant route. A
-     * query is ignored. Never queries.
+     * The origin mcp.url names, as scheme://host[:port] in lower case, or null: unset, or not an absolute http(s)
+     * origin (a scheme and a host, no credentials, no path beyond "/", no query or fragment).
+     */
+    public static function origin(): ?string
+    {
+        $url = config('agentic-actions.mcp.url');
+
+        if (! is_string($url) || $url === '' || str_contains($url, '?') || str_contains($url, '#') || filter_var($url, FILTER_VALIDATE_URL) === false) {
+            return null;
+        }
+
+        $parts = parse_url($url);
+
+        if (! is_array($parts) || ! in_array(strtolower($parts['scheme'] ?? ''), ['http', 'https'], true) || ($parts['host'] ?? '') === ''
+            || isset($parts['user']) || isset($parts['pass']) || ! in_array($parts['path'] ?? '', ['', '/'], true)) {
+            return null;
+        }
+
+        return strtolower($parts['scheme'].'://'.$parts['host']).(isset($parts['port']) ? ':'.$parts['port'] : '');
+    }
+
+    /**
+     * Whether a route holds a URI the package would mount at: it has that URI and a method Mcp::web() registers (GET,
+     * which answers HEAD, DELETE, POST), and, for a mount bound to an origin, it answers on that origin's host (a route
+     * on every host does; Laravel matches in registration order and the package mounts last). For a mount on every
+     * host, any route at the URI holds it, whatever its host.
+     */
+    public static function holds(RoutingRoute $route, string $uri, ?string $origin): bool
+    {
+        return $route->uri() === $uri
+            && array_intersect(['GET', 'HEAD', 'POST', 'DELETE'], $route->methods()) !== []
+            && ($origin === null || $route->getDomain() === null || $route->matches(Request::create($origin.'/'.$uri), false));
+    }
+
+    /**
+     * The package MCP route a URL names, as [route name, tenant segment or null], or null: the URL starts with this
+     * app's scheme, host and port or with the mcp.url origin, holds no fragment, and matches the base or the tenant
+     * route, the host of a route bound to one included. A query is ignored. Never queries.
      *
      * @return array{0: string, 1: string|null}|null
      */
     public static function path(string $url): ?array
     {
-        if (! str_starts_with($url, rtrim(url('/'), '/').'/') || str_contains($url, '#')) {
+        $origins = array_filter([rtrim(url('/'), '/'), self::origin()]);
+
+        if (array_filter($origins, fn (string $origin): bool => str_starts_with($url, $origin.'/')) === [] || str_contains($url, '#')) {
             return null;
         }
 
@@ -143,9 +181,20 @@ final class McpMount
             self::guard() === null => 'mcp.middleware names no configured guard',
             ! is_string($path) || trim($path, '/') === '' => "agentic-actions.mcp.{$key} is null",
             $key === 'tenant_path' && ! str_contains($path, '{'.$parameter.'}') => "agentic-actions.mcp.tenant_path has no {{$parameter}}",
+            $key === 'path' && self::bound() && self::origin() === null => 'agentic-actions.mcp.url is not an absolute http(s) origin',
             ! self::serves($tenanted, $tenantScoped) => 'no action of this scope allows MCP',
             default => null,
         };
+    }
+
+    /**
+     * Whether mcp.url is set; an empty string, as an empty environment variable gives, is not.
+     */
+    public static function bound(): bool
+    {
+        $url = config('agentic-actions.mcp.url');
+
+        return $url !== null && $url !== '';
     }
 
     /**
@@ -249,22 +298,26 @@ final class McpMount
     }
 
     /**
-     * Mount one path in a group whose where clause reaches the GET and DELETE routes Mcp::web() adds too, so a segment
-     * the pattern refuses answers 404 on every method.
+     * Mount one path in a group whose where clause and host reach the GET and DELETE routes Mcp::web() adds too, so a
+     * segment the pattern refuses answers 404 on every method, and a path bound to an origin answers on its host only.
      *
      * @param  array<string, string>  $where
      */
-    private function web(string $path, string $name, array $where): void
+    private function web(string $path, string $name, array $where, ?string $origin): void
     {
         $uri = trim($path, '/');
 
         // The mount never replaces a route: Mcp::web() adds GET, DELETE and POST at the path, so a path the app holds
         // for any of them is left alone, and actions:check names the route that holds it.
-        if ($this->taken($uri)) {
-            return;
+        foreach (Route::getRoutes()->getRoutes() as $route) {
+            if (self::holds($route, $uri, $origin)) {
+                return;
+            }
         }
 
-        Route::group(['where' => $where], function () use ($uri, $name): void {
+        $host = $origin === null ? [] : ['domain' => (string) parse_url($origin, PHP_URL_HOST)];
+
+        Route::group(['where' => $where, ...$host], function () use ($uri, $name): void {
             $oauth = self::oauth();
             $route = Mcp::web($uri, ActionsServer::class)
                 ->middleware([...($oauth ? [Discovery::class] : []), ...(array) config('agentic-actions.mcp.middleware', [])])
@@ -277,19 +330,5 @@ final class McpMount
 
             $route->setAction([...$route->getAction(), self::MARK => true]);
         });
-    }
-
-    /**
-     * Whether a route for any method Mcp::web() registers (GET, which answers HEAD, DELETE, POST) holds the URI.
-     */
-    private function taken(string $uri): bool
-    {
-        foreach (Route::getRoutes()->getRoutes() as $route) {
-            if ($route->uri() === $uri && array_intersect(['GET', 'HEAD', 'POST', 'DELETE'], $route->methods()) !== []) {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

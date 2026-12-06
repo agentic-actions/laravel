@@ -1714,6 +1714,15 @@ final class Checks
             }
         }
 
+        $url = (string) config('agentic-actions.mcp.url');
+
+        // MCP URL: an origin the base path cannot be bound to fails; plain http is fine on a developer's machine.
+        if ($reasons[false] === 'agentic-actions.mcp.url is not an absolute http(s) origin') {
+            $findings[] = self::fail('MCP URL', "agentic-actions.mcp.url [{$url}] must be an absolute http(s) origin, a scheme and a host with no path, query or fragment, such as https://mcp.example.com.");
+        } elseif (str_starts_with((string) McpMount::origin(), 'http://') && ! $this->app->environment('local', 'testing')) {
+            $findings[] = self::warn('MCP URL', "agentic-actions.mcp.url [{$url}] is plain http, so MCP tokens cross the network readable. Serve the base path over https.");
+        }
+
         foreach ($tenanted ? [false, true] : [false] as $scope) {
             $path = (string) config('agentic-actions.mcp.'.($scope ? 'tenant_path' : 'path'));
 
@@ -1722,7 +1731,7 @@ final class Checks
             }
 
             if ($reasons[$scope] === null) {
-                array_push($findings, ...self::mcpRoute(trim($path, '/'), $routes));
+                array_push($findings, ...self::mcpRoute(trim($path, '/'), $routes, $scope ? null : McpMount::origin()));
             }
         }
 
@@ -1730,26 +1739,33 @@ final class Checks
     }
 
     /**
-     * MCP route, for a path that should mount: nothing there, or routes there that are not the package's.
+     * MCP route, for a path that should mount: nothing there for its host, or routes there that are not the package's.
+     * A path bound to mcp.url's origin is held by a route on that host or on every host, as McpMount::holds() reads it.
      *
      * @param  list<Route>  $routes
      * @return list<Finding>
      */
-    private static function mcpRoute(string $uri, array $routes): array
+    private static function mcpRoute(string $uri, array $routes, ?string $origin): array
     {
-        $held = array_filter($routes, fn (Route $route): bool => $route->uri() === $uri && array_intersect(['GET', 'HEAD', 'POST', 'DELETE'], $route->methods()) !== []);
+        $host = $origin === null ? null : (string) parse_url($origin, PHP_URL_HOST);
+        $held = array_filter($routes, fn (Route $route): bool => McpMount::holds($route, $uri, $origin));
 
-        if ($held === []) {
-            return [self::warn('MCP route', "Nothing answers POST [{$uri}]. After changing MCP settings, run php artisan route:cache again and reload PHP-FPM.")];
-        }
+        // The package's POST route carries the mark; Mcp::web() adds the GET and DELETE routes beside it. A marked
+        // route bound to another host than the configured one is a route cache built before the change.
+        $marked = array_filter($held, fn (Route $route): bool => $route->getAction(McpMount::MARK) === true);
 
-        // The package's POST route carries the mark; Mcp::web() adds the GET and DELETE routes beside it.
-        if (array_filter($held, fn (Route $route): bool => $route->getAction(McpMount::MARK) === true) !== []) {
+        if (array_filter($marked, fn (Route $route): bool => $route->getDomain() === $host) !== []) {
             return [];
         }
 
+        if ($held === [] || $marked !== []) {
+            return [self::warn('MCP route', "Nothing answers POST [{$uri}]".($host === null ? '' : " on {$host}").'. After changing MCP settings, run php artisan route:cache again and reload PHP-FPM.')];
+        }
+
         return array_values(array_map(
-            fn (Route $route): Finding => self::fail('MCP route', 'The route ['.implode('|', $route->methods())." {$uri}] is not the package's MCP server, so the package did not mount there. Move that route, or set agentic-actions.mcp.path (or tenant_path)."),
+            fn (Route $route): Finding => self::fail('MCP route', $host !== null && $route->getDomain() === null
+                ? 'The route ['.implode('|', $route->methods())." {$uri}]".($route->getName() === null ? '' : " ({$route->getName()})")." answers on every host, so it holds [{$uri}] on {$host} and the package did not mount there. Bind it to your app's host with Route::domain(), or move it."
+                : 'The route ['.implode('|', $route->methods()).' '.($route->getDomain() === null ? '' : $route->getDomain().'/')."{$uri}] is not the package's MCP server, so the package did not mount there. Move that route, or set agentic-actions.mcp.path (or tenant_path)."),
             $held,
         ));
     }

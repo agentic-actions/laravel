@@ -211,7 +211,7 @@ return [
 
     'mcp' => [
         'path' => 'mcp/actions',
-        'url' => null,
+        'url' => env('AGENTIC_ACTIONS_MCP_URL'),
         'tenant_path' => null,
         'tenant_pattern' => null,
         'tenant_argument' => null,
