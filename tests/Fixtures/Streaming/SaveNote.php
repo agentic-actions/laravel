@@ -35,7 +35,7 @@ final class SaveNote extends Action
     /**
      * The title of the call this instance ran.
      */
-    private ?string $title = null;
+    private ?string $saved = null;
 
     /**
      * The note's title.
@@ -60,9 +60,9 @@ final class SaveNote extends Action
      */
     public function handle(ActionContext $context, ValidatedInput $input): Post
     {
-        $this->title = $input->string('title')->toString();
+        $this->saved = $input->string('title')->toString();
 
-        return $context->actor(User::class)->posts()->create(['title' => $this->title, 'body' => 'x', 'status' => 'draft']);
+        return $context->actor(User::class)->posts()->create(['title' => $this->saved, 'body' => 'x', 'status' => 'draft']);
     }
 
     /**
@@ -84,7 +84,7 @@ final class SaveNote extends Action
 
         return match (true) {
             ! $finished => 'Saving your note…',
-            $this->title !== null => "Saved {$this->title}",
+            $this->saved !== null => "Saved {$this->saved}",
             default => 'Note saved',
         };
     }

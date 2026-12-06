@@ -44,7 +44,7 @@ final class McpTool extends Tool
         private readonly array $values = [],
     ) {
         $this->name = $entry->name;
-        $this->title = Str::headline($entry->name);
+        $this->title = $entry->title ?? Str::headline($entry->name);
         $this->description = $entry->description;
     }
 
@@ -74,19 +74,22 @@ final class McpTool extends Tool
     }
 
     /**
-     * Hints for the client from the live effect; never the gate. A write may overwrite, so it says destructive.
+     * Hints for the client from the live effect and the action's own hints; never the gate. A Write may overwrite, so
+     * it says destructive unless it declares $additive; a Destructive or External action always does. An External
+     * action always reaches outside the app.
      *
      * @return array<string, bool>
      */
     public function annotations(): array
     {
-        $read = $this->entry->effect === Effect::Read;
+        $effect = $this->entry->effect;
+        $read = $effect === Effect::Read;
 
         return [
             'readOnlyHint' => $read,
-            ...($read ? [] : ['destructiveHint' => true]),
+            ...($read ? [] : ['destructiveHint' => $effect !== Effect::Write || ! $this->entry->additive]),
             'idempotentHint' => $this->entry->idempotent,
-            'openWorldHint' => false,
+            'openWorldHint' => $this->entry->openWorld || $effect === Effect::External,
         ];
     }
 

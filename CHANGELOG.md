@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **MCP tool titles and two more hints.** `$title` sets the title MCP clients show (the name as a headline when null); `$additive` tells them a Write that only creates, adds or duplicates destroys nothing (`destructiveHint: false`), and `actions:check` fails it on any other effect; `$openWorld` sends `openWorldHint` for an action that sends email or calls a third party, which an External action always sends ([MCP](docs/mcp.md#what-a-client-sees)).
+
+### Upgrading
+
+- **`$title`, `$additive` and `$openWorld` are now properties of `Action`.** An action that declares one of them for its own use, such as `private ?string $title` holding state, fails to load (PHP refuses a narrower visibility or another type), and a `protected ?string $title` with a value becomes the tool's MCP title. Rename such a property.
+
 ## 0.9.0-beta.10 - 2026-11-13
 
 An app split into optional modules can now give each module its own discovery group (`discovery.groups`), with its own snapshot and TypeScript file, so `actions:check` passes with or without the module installed and an uninstalled module adds no action, route or tool. Nothing changes for an app that sets no group.

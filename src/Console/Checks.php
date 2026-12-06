@@ -489,7 +489,8 @@ final class Checks
     }
 
     /**
-     * Effect: an action whose $effect is null exposes nothing remote.
+     * Effect: an action whose $effect is null exposes nothing remote; and $additive on any effect but Write, since only
+     * a Write that creates, adds or duplicates may tell MCP clients that it destroys nothing.
      *
      * @param  list<Subject>  $subjects
      * @return list<Finding>
@@ -499,8 +500,14 @@ final class Checks
         $findings = [];
 
         foreach ($subjects as $subject) {
-            if ($subject['entry']->effect === null) {
-                $findings[] = self::fail('Effect', "{$subject['entry']->class}: \$effect is undeclared, so nothing remote reaches it. Declare Effect::Read, Effect::Write, Effect::Destructive or Effect::External.");
+            $entry = $subject['entry'];
+
+            if ($entry->effect === null) {
+                $findings[] = self::fail('Effect', "{$entry->class}: \$effect is undeclared, so nothing remote reaches it. Declare Effect::Read, Effect::Write, Effect::Destructive or Effect::External.");
+            }
+
+            if ($entry->additive && $entry->effect !== Effect::Write) {
+                $findings[] = self::fail('Effect', "{$entry->class}: \$additive is set, but its effect is ".($entry->effect->value ?? 'undeclared').', and only a Write can be additive: it tells MCP clients that the action only creates, adds or duplicates. Remove $additive.');
             }
         }
 
