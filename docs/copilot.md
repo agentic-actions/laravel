@@ -329,7 +329,7 @@ An agent can run a Destructive or External action, such as deleting a post or se
 
 ### Offer the action
 
-A Destructive or External action reaches an agent only when its `#[Expose]` names a toolset. A bare `#[Expose]` keeps it off agents, and MCP never serves one, since MCP has no confirmation step. Give the action the two card methods:
+A Destructive or External action reaches an agent only when its `#[Expose]` names a toolset. A bare `#[Expose]` keeps it off agents and MCP; `mcp: 'confirm'` offers it to MCP clients behind the same card ([Confirmed actions](mcp.md#confirmed-actions)). Give the action the two card methods:
 
 ```php
 use AgenticActions\Action;

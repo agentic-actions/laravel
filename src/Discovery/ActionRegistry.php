@@ -8,6 +8,7 @@ use AgenticActions\Exceptions\MisconfiguredExposure;
 use AgenticActions\Exceptions\StaleActionManifest;
 use AgenticActions\Exposure\ClassExposure;
 use AgenticActions\Exposure\Entry;
+use AgenticActions\Mcp\McpMount;
 use AgenticActions\Surface;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Support\Facades\Cache;
@@ -100,13 +101,14 @@ final class ActionRegistry
     }
 
     /**
-     * The candidates the manifest or scan nominates for a surface.
+     * The candidates the manifest or scan nominates for a surface. MCP never nominates an action mcp.never names, so the
+     * mount, the scopes, the tool list and every call leave it out.
      *
      * @return list<Entry>
      */
     public function on(Surface $surface): array
     {
-        return array_values(array_filter($this->actions, fn (Entry $entry): bool => $entry->allows($surface)));
+        return array_values(array_filter($this->actions, fn (Entry $entry): bool => $entry->allows($surface) && ($surface !== Surface::Mcp || ! McpMount::never($entry))));
     }
 
     /**

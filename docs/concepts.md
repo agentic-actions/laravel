@@ -443,9 +443,10 @@ Code that catches a `Refusal` reads it with `key()`, `field()`, `statusCode()`, 
 #[Expose(agents: ['support'])]              // the "support" toolset only
 #[Expose(web: true, agents: ['default'])]   // both
 #[Expose(mcp: true)]                        // MCP only
+#[Expose(mcp: 'confirm')]                   // MCP, for a Destructive or External action: the person confirms each call
 ```
 
-A bare `#[Expose]` skips a surface the action cannot use quietly: agents and MCP for a Destructive or External action, agents while laravel/ai is not installed, MCP for an action without a description, the route for an action with an `agentSchema()`. Naming that surface explicitly is an error instead, except a toolset named for a Destructive or External action, which offers it to agents behind a confirmation. An error throws inside your test suite and on a local web request, fails `actions:cache` (and so `php artisan optimize`), and is reported in production while the surface stays closed. `actions:list` and `actions:check` show every decision with its reason.
+A bare `#[Expose]` skips a surface the action cannot use quietly: agents and MCP for a Destructive or External action, agents while laravel/ai is not installed, MCP for an action without a description, the route for an action with an `agentSchema()`. Naming that surface explicitly is an error instead, except a toolset named for a Destructive or External action, which offers it to agents behind a confirmation, and `mcp: 'confirm'`, which offers it to MCP clients behind one ([Confirmed actions](mcp.md#confirmed-actions)). An error throws inside your test suite and on a local web request, fails `actions:cache` (and so `php artisan optimize`), and is reported in production while the surface stays closed. `actions:list` and `actions:check` show every decision with its reason.
 
 The route is skipped for an `agentSchema()` because `schema()` is then the input `fromAgent()` builds, such as ids an agent never saw, not what a form sends, so a route to it is yours to write. When agents only need to give more fields than the web does, keep `schema()` alone and name those fields in [`requiredForAgents()`](asking.md#fields-only-a-model-must-give): the generated route stays.
 

@@ -13,6 +13,7 @@ use AgenticActions\Events\ActionRefused;
 use AgenticActions\Exceptions\UnsupportedSchema;
 use AgenticActions\Exposure\ClassExposure;
 use AgenticActions\Exposure\Entry;
+use AgenticActions\Mcp\McpMount;
 use AgenticActions\Pipeline\Authorizer;
 use AgenticActions\Pipeline\AuthorizeTiming;
 use AgenticActions\Pipeline\Door;
@@ -298,7 +299,8 @@ final class Runner
      *
      * @param  array<string, mixed>  $arguments  the model's arguments, as laravel/ai or the MCP client holds them
      * @param  list<string>  $toolsets  the calling agent's toolsets; [] on the MCP door
-     * @param  Door  $door  the agent door, or the MCP door (where admission refuses every Destructive or External call)
+     * @param  Door  $door  the agent door, or the MCP door (where admission refuses every Destructive or External call
+     *                      but one #[Expose(mcp: 'confirm')] opened)
      */
     public function preview(Entry $entry, array $arguments, ActionContext $context, array $toolsets, Door $door = Door::Agent): ApprovalCard|Form|null
     {
@@ -519,6 +521,7 @@ final class Runner
                 || array_intersect($live->toolsets, $toolsets) === [],
             Door::Mcp => ! $live->allows(Surface::Mcp)
                 || ! config('agentic-actions.surfaces.mcp')
+                || McpMount::never($live)
                 || (config('agentic-actions.tenant.model') !== null && $live->tenantScoped !== ($context->tenant !== null)),
             Door::InProcess => $context->surface === Surface::Queue && match ($context->origin) {
                 Surface::Mcp => ! config('agentic-actions.surfaces.mcp'),
@@ -533,10 +536,11 @@ final class Runner
         }
 
         // A call that waits for a person (a Destructive or External one, or one the app's GovernsModelCalls asks a
-        // confirmation for) passes only on the agent door, for a person, with a ticket (an agent that can pause). Step 8
-        // then needs its claim. Every other door, MCP included, refuses it as before. The app's run rule lifts the wait
-        // on the agent door only. The app's refusal, and its confirmation where none can be given for a Read or Write
-        // action, keep the action listed and refuse the call with a sentence, after the checks below.
+        // confirmation for) passes only for a person: on the agent door with a ticket (an agent that can pause), and on
+        // the MCP door for a Destructive or External action #[Expose(mcp: 'confirm')] opened, which CallAction asks the
+        // person about. Step 8 then needs its claim. Every other door refuses it as before. The app's run rule lifts the
+        // wait on the agent door only. The app's refusal, and its confirmation where none can be given for a Read or
+        // Write action, keep the action listed and refuse the call with a sentence, after the checks below.
         $refusal = null;
 
         if (ModelDriven::detect($context)) {
@@ -546,7 +550,11 @@ final class Runner
 
             $rule = ModelCallRules::rule($live, $context);
             $needs = ModelCallRules::needsPerson($live, $rule, $door === Door::Agent);
-            $confirmable = $door === Door::Agent && $context->approval !== null && $context->actor !== null && $needs;
+            $confirmable = $needs && $context->actor !== null && match ($door) {
+                Door::Agent => $context->approval !== null,
+                Door::Mcp => $live->confirmsOnMcp(),
+                default => false,
+            };
 
             if ($rule?->refuses() === true) {
                 $refusal = Outcome::refusedBy($live, $context, Refusal::make((string) $rule->sentence)->status(403));

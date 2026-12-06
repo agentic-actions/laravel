@@ -160,7 +160,9 @@ final class McpMount
     public static function scopes(bool $tenantScoped): array
     {
         $served = array_filter(app(ActionRegistry::class)->on(Surface::Mcp), fn (Entry $entry): bool => self::servedOn($entry, $tenantScoped));
-        $effects = array_filter(Effect::cases(), fn (Effect $effect): bool => in_array($effect, array_column($served, 'effect'), true));
+
+        // An OAuth connection holds the read and write abilities only, so a confirmed action's ability is never a scope.
+        $effects = array_filter(Effect::cases(), fn (Effect $effect): bool => $effect->isModelSafe() && in_array($effect, array_column($served, 'effect'), true));
 
         return array_values(array_map(fn (Effect $effect): string => (string) config("agentic-actions.abilities.{$effect->value}"), $effects));
     }
@@ -185,6 +187,17 @@ final class McpMount
             ! self::serves($tenanted, $tenantScoped) => 'no action of this scope allows MCP',
             default => null,
         };
+    }
+
+    /**
+     * Whether mcp.never names the action, by its name or its class: MCP then never lists or runs it, whatever its
+     * #[Expose] says.
+     */
+    public static function never(Entry $entry): bool
+    {
+        $never = config('agentic-actions.mcp.never', []);
+
+        return is_array($never) && array_intersect([$entry->name, ltrim($entry->class, '\\')], array_map(fn (mixed $value): string => is_string($value) ? ltrim($value, '\\') : '', $never)) !== [];
     }
 
     /**
