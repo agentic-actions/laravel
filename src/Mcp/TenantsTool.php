@@ -44,7 +44,8 @@ final class TenantsTool extends Tool
     {
         $tenants = $this->tenants;
         $sentence = match (true) {
-            $tenants->narrowed && $tenants->bound !== null => $tenants->line('listed_one', ['tenant' => $tenants->bound->name]),
+            $tenants->narrowed && $tenants->bound?->available === true => $tenants->line('listed_one', ['tenant' => $tenants->bound->name]),
+            $tenants->narrowed && $tenants->bound !== null => $tenants->unusable($tenants->bound),
             $tenants->narrowed => $tenants->line('tenant_unavailable'),
             $tenants->listings === [] => $tenants->line('listed_none'),
             default => $tenants->line('listed', ['count' => count($tenants->available())]),

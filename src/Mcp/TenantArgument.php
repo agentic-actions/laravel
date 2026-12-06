@@ -3,10 +3,12 @@
 namespace AgenticActions\Mcp;
 
 use AgenticActions\ActionContext;
+use AgenticActions\OAuth\McpConnection;
 use AgenticActions\Security\TokenCheck;
 use AgenticActions\Tenancy\Directory;
 use AgenticActions\Tenancy\Listing;
 use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 use Laravel\Passport\AccessToken;
 
@@ -70,14 +72,19 @@ final class TenantArgument
         $bound = $prefix === '' ? [] : array_values(array_map(fn (string $grant): string => substr($grant, strlen($prefix)), array_filter($grants, fn (string $grant): bool => str_starts_with($grant, $prefix))));
         $directory = app(Directory::class)->for($actor);
 
-        if ($bound !== []) {
-            $listing = count($bound) === 1 ? array_values(array_filter($directory, fn (Listing $listing): bool => $listing->available && $listing->key() === $bound[0]))[0] ?? null : null;
+        $token = method_exists($actor, 'currentAccessToken') ? $actor->currentAccessToken() : null;
+
+        // A connection approved for one tenant stays narrowed when its grants no longer name it: it then reaches none.
+        $connection = $token instanceof AccessToken && $actor instanceof Model ? McpConnection::of($token, $actor) : null;
+        $tenanted = $connection instanceof McpConnection && $connection->getAttribute('tenant_type') !== null;
+
+        if ($bound !== [] || $tenanted) {
+            $listing = count($bound) === 1 ? array_values(array_filter($directory, fn (Listing $listing): bool => $listing->key() === $bound[0]))[0] ?? null : null;
 
             return new self($listing === null ? [] : [$listing], true, $listing, $locale);
         }
 
-        $token = method_exists($actor, 'currentAccessToken') ? $actor->currentAccessToken() : null;
-        $all = $token instanceof AccessToken || config('agentic-actions.mcp.sanctum_all_tenants') === true;
+        $all = $connection !== null || config('agentic-actions.mcp.sanctum_all_tenants') === true;
 
         return new self($all ? $directory : [], false, null, $locale);
     }
@@ -108,6 +115,7 @@ final class TenantArgument
         if ($this->narrowed) {
             return match (true) {
                 $this->bound === null => $this->line('tenant_unavailable'),
+                ! $this->bound->available => $this->unusable($this->bound),
                 $value === null, Directory::match($value, [$this->bound]) instanceof Listing => $this->bound,
                 default => $this->line('tenant_bound', ['tenant' => $this->bound->name]),
             };
@@ -119,7 +127,7 @@ final class TenantArgument
             return match (true) {
                 $match === null => $this->line('tenant_unknown', ['value' => self::quoted($value)]),
                 is_array($match) => $this->line('tenant_ambiguous', ['value' => self::quoted($value), 'choices' => $this->choices($match)]),
-                ! $match->available => $match->reason ?? $this->line('tenant_unusable', ['tenant' => $match->name]),
+                ! $match->available => $this->unusable($match),
                 default => $match,
             };
         }
@@ -153,6 +161,16 @@ final class TenantArgument
         $name = (string) self::name();
 
         return (string) trans("agentic-actions::mcp.{$key}", ['argument' => $name, 'plural' => Str::plural($name), 'list' => self::listTool(), ...$replace], $locale);
+    }
+
+    /**
+     * Why a tenant the person is in cannot be used now: the directory's reason, or the package's line, naming it.
+     */
+    public function unusable(Listing $listing): string
+    {
+        return $listing->reason === null
+            ? $this->line('tenant_unusable', ['tenant' => $listing->name])
+            : $this->line('in_tenant', ['tenant' => $listing->name, 'sentence' => $listing->reason]);
     }
 
     /**

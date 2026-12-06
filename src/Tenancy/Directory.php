@@ -26,6 +26,16 @@ final class Directory
     private const RESERVED = ['name', 'address', 'available', 'reason'];
 
     /**
+     * The longest name or address a sentence quotes.
+     */
+    private const QUOTED = 80;
+
+    /**
+     * The longest reason a sentence carries.
+     */
+    private const REASON = 160;
+
+    /**
      * Each person's listings, by actor key, for each request still in memory.
      *
      * @var WeakMap<Request, array<string, list<Listing>>>
@@ -135,6 +145,15 @@ final class Directory
     }
 
     /**
+     * A name or address as the sentences quote it: no double quote of any kind, so it cannot close the quote around
+     * it, and short.
+     */
+    private static function quotable(string $value): string
+    {
+        return trim(mb_substr(trim((string) preg_replace('/["\x{201C}\x{201D}\x{201E}\x{201F}\x{00AB}\x{00BB}\x{2033}\x{FF02}]/u', "'", $value)), 0, self::QUOTED));
+    }
+
+    /**
      * Ask the app, then keep what the package may offer.
      *
      * @return list<Listing>
@@ -180,9 +199,9 @@ final class Directory
     private static function listing(Model $tenant, array $described): Listing
     {
         $text = fn (mixed $value): string => is_scalar($value) ? ApprovalCard::text((string) $value) : '';
-        $handle = $text($described['handle'] ?? '');
+        $handle = self::quotable($text($described['handle'] ?? ''));
         $handle = $handle === '' ? (string) $tenant->getKey() : $handle;
-        $name = $text($described['name'] ?? '');
+        $name = self::quotable($text($described['name'] ?? ''));
         $details = [];
 
         foreach ((array) ($described['details'] ?? []) as $key => $value) {
@@ -191,7 +210,7 @@ final class Directory
             }
         }
 
-        $reason = $text($described['reason'] ?? '');
+        $reason = mb_substr($text($described['reason'] ?? ''), 0, self::REASON);
 
         return new Listing(
             $tenant,

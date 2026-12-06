@@ -147,7 +147,8 @@ final class ActionsServer extends Server
         $tenants = TenantArgument::for($actor, $this->locale);
         $account = ActionContext::mcp($actor, null, $this->locale);
         $catalog = app(Catalog::class);
-        $lists = in_array(config('agentic-actions.abilities.read'), app(TokenCheck::class)->capture($account) ?? [], true) ? [new TenantsTool($tenants)] : [];
+        $grants = app(TokenCheck::class)->capture($account);
+        $lists = in_array(config('agentic-actions.abilities.read'), $grants ?? [], true) ? [new TenantsTool($tenants)] : [];
 
         if ($request->method === 'tools/list') {
             $tools = [];
@@ -193,6 +194,9 @@ final class ActionsServer extends Server
         } elseif ($candidate === null || ! $candidate->tenantScoped) {
             $entry = $tenants->narrowed ? null : $catalog->mcpTool($account, $name);
             $this->tools = $entry === null ? [] : [new McpTool($entry, $account)];
+        } elseif ($grants !== null && ! in_array(config('agentic-actions.abilities.'.$candidate->effect?->value), $grants, true)) {
+            // A credential whose abilities reach no such action hears what an unknown tool answers, never a tenant.
+            $this->tools = [];
         } else {
             $arguments = $request->get('arguments');
             $listing = $tenants->resolve(is_array($arguments) ? ($arguments[$argument] ?? null) : null);

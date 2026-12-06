@@ -49,15 +49,18 @@ final class Listing
     }
 
     /**
-     * The identifiers a unique prefix may match: every one but the key, so "1" never reads as "12".
+     * The identifiers a prefix may match: every one but the key, also where the key stands in for a missing handle or
+     * name, so "1" never reads as "12".
      *
      * @return list<string>
      */
     public function prefixable(): array
     {
+        $key = Directory::normalise($this->key());
+
         return array_values(array_unique(array_filter(
             array_map(Directory::normalise(...), [$this->name, $this->handle, ...$this->aliases]),
-            fn (string $identifier): bool => $identifier !== '',
+            fn (string $identifier): bool => $identifier !== '' && $identifier !== $key,
         )));
     }
 
