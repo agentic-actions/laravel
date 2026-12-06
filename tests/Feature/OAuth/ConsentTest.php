@@ -63,6 +63,7 @@ it('builds what the person approves from Passport\'s parameters', function () {
         'client' => 'Cl au de',
         'redirect' => ['host' => 'claude.ai', 'local' => false],
         'tenant' => 'Ac me',
+        'choices' => null,
         'abilities' => ['Read what you can see', 'Create and change what you can change', 'Use MCP server'],
         'person' => 'alice@example.com',
         'approve' => ['url' => 'http://localhost/oauth/authorize', 'method' => 'POST', 'fields' => ['_token' => csrf_token(), 'state' => 'st', 'client_id' => 'client-1', 'auth_token' => 'token-1']],

@@ -25,6 +25,11 @@
         form { flex: 1; margin: 0; }
         button { width: 100%; padding: 10px 16px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; cursor: pointer; }
         button.allow { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+@if ($choices !== null)
+        fieldset { margin: 0 0 16px; padding: 0; border: 0; }
+        legend { padding: 0; margin-bottom: 8px; }
+        label { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; cursor: pointer; overflow-wrap: anywhere; }
+@endif
     </style>
 </head>
 <body>
@@ -36,6 +41,14 @@
             <li>{{ $ability }}</li>
         @endforeach
     </ul>
+@if ($choices !== null)
+    <fieldset>
+        <legend>{{ $choices['label'] }}</legend>
+        @foreach ($choices['options'] as $option)
+            <label><input type="radio" form="agentic-actions-approve" name="{{ $choices['field'] }}" value="{{ $option['value'] }}" @checked($loop->first)> <span>{{ $option['name'] }}@if ($option['address'] !== null) <span class="muted">{{ $option['address'] }}</span>@endif</span></label>
+        @endforeach
+    </fieldset>
+@endif
     @if ($tenant !== null)
         <p>{{ __('agentic-actions::oauth.tenant', ['tenant' => $tenant]) }}</p>
     @endif
@@ -49,7 +62,7 @@
             @endforeach
             <button type="submit">{{ __('agentic-actions::oauth.deny') }}</button>
         </form>
-        <form method="POST" action="{{ $approve['url'] }}">
+        <form method="POST" action="{{ $approve['url'] }}"@if ($choices !== null) id="agentic-actions-approve"@endif>
             @foreach ($approve['fields'] as $name => $value)
                 <input type="hidden" name="{{ $name }}" value="{{ $value }}">
             @endforeach

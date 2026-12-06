@@ -3,12 +3,16 @@
 namespace AgenticActions\OAuth;
 
 use AgenticActions\Mcp\McpMount;
+use AgenticActions\Mcp\TenantArgument;
+use AgenticActions\Tenancy\Directory;
+use AgenticActions\Tenancy\Listing;
 use AgenticActions\Tenancy\Tenants;
 use Closure;
 use Illuminate\Contracts\Auth\Authenticatable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Laravel\Mcp\Server\Registrar;
 use Laravel\Passport\ClientRepository;
 use Laravel\Passport\Passport;
@@ -17,7 +21,9 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * The package's part of Passport's two authorization routes. For an MCP URL of the package (the RFC 8707 resource), the
  * request shows the consent screen every time, and only for a client and a tenant the package connects; approving it
- * records the connection, after revoking every token and code the client held for the person. laravel/mcp's mcp:use
+ * records the connection, after revoking every token and code the client held for the person. While the base path takes a
+ * tenant argument, its screen offers every tenant or one of the person's available tenants, read again at approval; a
+ * person with none is refused. laravel/mcp's mcp:use
  * scope is taken out of such a request before anything reads it, so no package consent grants it. Any other authorization
  * reaches Passport untouched, unless the person connected that client, which the package then refuses.
  *
@@ -28,15 +34,20 @@ use Symfony\Component\HttpFoundation\Response;
 final class BindConsent
 {
     /**
-     * The request attribute Consent::from() reads: array{route: string, tenant: Model|null}.
+     * The request attribute Consent::from() reads: array{route: string, tenant: Model|null, choices: list<Listing>|null}.
      */
     public const ATTRIBUTE = 'agentic-actions.resource';
 
     /**
      * The session entry between the screen and the approval: array{auth_token: string, client_id: string, user:
-     * string, tenant_type: string|null, tenant_id: int|string|null, scopes: list<string>}.
+     * string, tenant_type: string|null, tenant_id: int|string|null, scopes: list<string>, pick: bool}.
      */
     public const SESSION = 'agentic-actions.consent';
+
+    /**
+     * The field an approval names its tenant in, when the screen offers a choice: a listing's key, or empty for all.
+     */
+    public const FIELD = 'tenant';
 
     /**
      * GET and HEAD run the authorization checks, then send the frame-denying headers; POST runs the approval. Every
@@ -88,12 +99,13 @@ final class BindConsent
             self::refuse();
         }
 
+        $choices = ! $tenanted && TenantArgument::name() !== null ? self::choices($person) : null;
         $request->merge(['prompt' => 'consent']);
-        $request->attributes->set(self::ATTRIBUTE, ['route' => $path[0], 'tenant' => $tenant]);
+        $request->attributes->set(self::ATTRIBUTE, ['route' => $path[0], 'tenant' => $tenant, 'choices' => $choices]);
         $response = $next($request);
 
         if ($response->getStatusCode() === 200 && is_string($token = $request->session()->get('authToken'))) {
-            $request->session()->put(self::SESSION, ['auth_token' => $token, 'client_id' => $client, 'user' => self::key($person), 'tenant_type' => $tenant?->getMorphClass(), 'tenant_id' => $tenant?->getKey(), 'scopes' => $scopes]);
+            $request->session()->put(self::SESSION, ['auth_token' => $token, 'client_id' => $client, 'user' => self::key($person), 'tenant_type' => $tenant?->getMorphClass(), 'tenant_id' => $tenant?->getKey(), 'scopes' => $scopes, 'pick' => $choices !== null]);
         }
 
         return $response;
@@ -110,6 +122,12 @@ final class BindConsent
 
         if (! is_array($entry) || ! is_string($token) || ! hash_equals((string) $entry['auth_token'], $token) || $request->session()->get('authToken') !== $token || $entry['client_id'] !== $client || $entry['user'] !== self::key($person)) {
             return is_array($entry) || self::connected($person, $client) ? self::refuse() : $next($request);
+        }
+
+        // The tenant the screen offered is read again now, before anything is revoked or issued.
+        if (($entry['pick'] ?? false) === true) {
+            $chosen = self::chosen($request->input(self::FIELD), self::choices($person));
+            [$entry['tenant_type'], $entry['tenant_id']] = [$chosen?->tenant->getMorphClass(), $chosen?->tenant->getKey()];
         }
 
         try {
@@ -129,6 +147,50 @@ final class BindConsent
         } catch (QueryException) {
             self::refuse();
         }
+    }
+
+    /**
+     * The person's tenants the base path's screen offers: those available now. A person with none is refused, since
+     * a connection could act in no tenant.
+     *
+     * @return list<Listing>
+     */
+    private static function choices(Model&Authenticatable $person): array
+    {
+        $available = array_values(array_filter(app(Directory::class)->for($person), fn (Listing $listing): bool => $listing->available));
+
+        abort_if($available === [], 403, self::line('no_tenants'));
+
+        return $available;
+    }
+
+    /**
+     * The tenant an approval chose among those offered now: null for every tenant (an empty or absent field), the one
+     * whose key the field holds, or a refusal for anything else, such as a list or a tenant no longer offered.
+     *
+     * @param  list<Listing>  $offered
+     */
+    private static function chosen(mixed $value, array $offered): ?Listing
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $listing = is_string($value) ? array_values(array_filter($offered, fn (Listing $listing): bool => $listing->key() === $value))[0] ?? null : null;
+
+        abort_if($listing === null, 403, self::line('tenant_gone'));
+
+        return $listing;
+    }
+
+    /**
+     * A line of the oauth group with the tenant argument and its plural filled in.
+     */
+    public static function line(string $key): string
+    {
+        $name = (string) TenantArgument::name();
+
+        return (string) __("agentic-actions::oauth.{$key}", ['argument' => $name, 'plural' => Str::plural($name)]);
     }
 
     /**
