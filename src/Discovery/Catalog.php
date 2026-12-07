@@ -9,6 +9,7 @@ use AgenticActions\Exposure\Entry;
 use AgenticActions\Pipeline\Door;
 use AgenticActions\Runner;
 use AgenticActions\Security\ForbiddenKeys;
+use AgenticActions\Security\TokenCheck;
 use AgenticActions\Surface;
 use Throwable;
 
@@ -60,6 +61,31 @@ final class Catalog
         }
 
         return $this->listed(Surface::Mcp, $context->withSurface(Surface::Mcp), Door::Mcp, [], $name)[0] ?? null;
+    }
+
+    /**
+     * The tenant-scoped entries an MCP client may list across more tenants than mcp.list_tenants_limit, for the context
+     * of one of them: live class facts, the surface, the credential's effects and forbidden keys, never authorize() or
+     * membership, which each call checks in its own tenant.
+     *
+     * @return list<Entry>
+     */
+    public function forMcpTenants(ActionContext $context): array
+    {
+        if (! config('agentic-actions.surfaces.mcp') || $context->tenant === null) {
+            return [];
+        }
+
+        $context = $context->withSurface(Surface::Mcp);
+
+        return collect(app(ActionRegistry::class)->on(Surface::Mcp))
+            ->map(fn (Entry $candidate): ?Entry => self::live($candidate))
+            ->filter(fn (?Entry $entry): bool => $entry !== null && $entry->allows(Surface::Mcp) && $entry->tenantScoped)
+            ->filter(fn (Entry $entry): bool => app(TokenCheck::class)->allows($context->forAction($entry->name), $entry))
+            ->filter(fn (Entry $entry): bool => app(ForbiddenKeys::class)->advertisable($entry, $context))
+            ->sortBy('name')
+            ->values()
+            ->all();
     }
 
     /**

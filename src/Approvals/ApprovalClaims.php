@@ -80,9 +80,10 @@ final class ApprovalClaims
     /**
      * At a real pause only. False when the call's claim was already spent, or when the call already has one: that
      * claim is then spent too, so a repeated tool-call id in one conversation fails closed and an earlier call's claim
-     * can never serve a later call.
+     * can never serve a later call. The claim waits approvals.ttl seconds, or $ttl (an MCP confirmation's
+     * mcp.confirm_ttl).
      */
-    public function mint(string $conversationId, string $toolCallId, ApprovalCard|Form $call): bool
+    public function mint(string $conversationId, string $toolCallId, ApprovalCard|Form $call, ?int $ttl = null): bool
     {
         $key = $this->key($conversationId, $toolCallId);
 
@@ -90,7 +91,7 @@ final class ApprovalClaims
             return false;
         }
 
-        if (Cache::add($key, $this->binding($conversationId, $toolCallId, $call), $this->ttl())) {
+        if (Cache::add($key, $this->binding($conversationId, $toolCallId, $call), $ttl === null ? $this->ttl() : max(1, $ttl))) {
             return true;
         }
 
@@ -125,7 +126,7 @@ final class ApprovalClaims
             $key = $this->key($conversationId, $toolCallId);
 
             // add() is atomic on the database, redis, memcached and dynamodb stores.
-            if (! Cache::add($key.':claimed', true, $this->ttl())) {
+            if (! Cache::add($key.':claimed', true, $this->markerTtl())) {
                 return false;
             }
 
@@ -167,10 +168,25 @@ final class ApprovalClaims
         try {
             $key = $this->key($conversationId, $toolCallId);
 
-            Cache::put($key.':claimed', true, $this->ttl());
+            Cache::put($key.':claimed', true, $this->markerTtl());
             Cache::forget($key);
         } catch (Throwable $exception) {
             report($exception);
+        }
+    }
+
+    /**
+     * Whether a claim waits for this call, whatever it was minted for. Never throws: a failure is reported and reads as
+     * false.
+     */
+    public function minted(string $conversationId, string $toolCallId): bool
+    {
+        try {
+            return Cache::has($this->key($conversationId, $toolCallId));
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return false;
         }
     }
 
@@ -234,5 +250,23 @@ final class ApprovalClaims
         $ttl = config('agentic-actions.approvals.ttl', 1800);
 
         return max(1, is_numeric($ttl) ? (int) $ttl : 1800);
+    }
+
+    /**
+     * mcp.confirm_ttl, at least 1: how long an MCP confirmation's claim waits.
+     */
+    public static function confirmTtl(): int
+    {
+        $ttl = config('agentic-actions.mcp.confirm_ttl', 600);
+
+        return max(1, is_numeric($ttl) ? (int) $ttl : 600);
+    }
+
+    /**
+     * The marker's TTL: the longer of both claims', so a marker always outlives the claim it spends.
+     */
+    private function markerTtl(): int
+    {
+        return max($this->ttl(), self::confirmTtl());
     }
 }

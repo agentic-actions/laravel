@@ -172,3 +172,25 @@ it('keeps the OAuth challenge, the metadata and both consent middleware through 
     expect(McpConnection::for($alice)->sole()->tenant_id)->toBe($acme->id)
         ->and($flow->tools($flow->accessToken(), '/mcp/t/acme'))->toBe(['import-posts', 'list-team-posts']);
 });
+
+it('keeps the base path bound to the host of mcp.url through route:cache, and the tenant path on every host', function () {
+    // A separate process, as on a server; its cache goes to a scratch file, loaded back here.
+    remote(['route:cache'], [
+        'APP_ENV' => 'local',
+        'AGENTIC_ACTIONS_MCP_URL' => 'https://mcp.example.com',
+        ...$this->caches,
+    ])->mustRun();
+
+    Route::setRoutes(new RouteCollection);
+
+    require $this->caches['APP_ROUTES_CACHE'];
+
+    expect(Route::getRoutes()->getByName('agentic-actions.mcp')?->getDomain())->toBe('mcp.example.com')
+        ->and(Route::getRoutes()->getByName('agentic-actions.mcp.tenant')?->getDomain())->toBeNull();
+
+    $headers = ['Accept' => 'application/json, text/event-stream'];
+
+    $this->postJson('https://mcp.example.com/mcp/actions', [], $headers)->assertUnauthorized();
+    $this->postJson('http://localhost/mcp/actions', [], $headers)->assertNotFound();
+    $this->postJson('https://mcp.example.com/mcp/t/acme', [], $headers)->assertUnauthorized();
+});

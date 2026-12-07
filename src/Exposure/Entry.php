@@ -35,6 +35,8 @@ final class Entry
      * @param  list<string>  $errors  "surface: reason" for surfaces named on purpose that the rules refuse
      * @param  bool  $asks  whether a model's incomplete call asks the person in a form ($askForMissing on a Read or Write action)
      * @param  list<string>  $initializes  the tables initialize() may add rows to: $initializes on a Read that is not a dataset
+     * @param  bool  $additive  $additive as declared; only a Write's is read as a hint, and actions:check fails any other
+     * @param  string|null  $title  the declared $title, or null when it is unset or empty
      */
     public function __construct(
         public readonly string $class,
@@ -55,6 +57,9 @@ final class Entry
         public readonly bool $followLink = false,
         public readonly bool $asks = false,
         public readonly array $initializes = [],
+        public readonly bool $additive = false,
+        public readonly bool $openWorld = false,
+        public readonly ?string $title = null,
     ) {}
 
     /**
@@ -127,6 +132,9 @@ final class Entry
             asks: ! $dataset && (bool) ($defaults['askForMissing'] ?? false) && $effect?->isModelSafe() !== false,
             // Only a Read runs initialize(), and a dataset never does: its call is generated.
             initializes: $effect === Effect::Read && ! $dataset ? self::strings($defaults['initializes'] ?? []) : [],
+            additive: (bool) ($defaults['additive'] ?? false),
+            openWorld: (bool) ($defaults['openWorld'] ?? false),
+            title: self::title($defaults['title'] ?? null),
         );
     }
 
@@ -205,12 +213,15 @@ final class Entry
             // As fromClass() reads it: whatever a row says, a Destructive or External action never asks.
             asks: (bool) ($row['ask_for_missing'] ?? false) && $effect?->isModelSafe() !== false,
             initializes: self::strings($row['initializes'] ?? []),
+            additive: (bool) ($row['additive'] ?? false),
+            openWorld: (bool) ($row['open_world'] ?? false),
+            title: self::title($row['title'] ?? null),
         );
     }
 
     /**
-     * The manifest row. "initializes" is there only when it lists a table, so a manifest written before it existed
-     * still matches the actions on disk.
+     * The manifest row. "initializes", "additive", "open_world" and "title" are there only when set, so a manifest
+     * written before they existed still matches the actions on disk.
      *
      * @return array<string, mixed>
      */
@@ -235,14 +246,19 @@ final class Entry
             'follow_link' => $this->followLink,
             'ask_for_missing' => $this->asks,
             ...($this->initializes === [] ? [] : ['initializes' => $this->initializes]),
+            ...($this->additive ? ['additive' => true] : []),
+            ...($this->openWorld ? ['open_world' => true] : []),
+            ...($this->title === null ? [] : ['title' => $this->title]),
         ];
     }
 
     /**
-     * The snapshot row. "initializes" is there only when it lists a table, so no other action's row changes, and
-     * adding one is a reviewed diff.
+     * The snapshot row. "initializes" is there only when it lists a table, and "additive" and "open_world" only when
+     * set, so no other action's row changes, and adding one is a reviewed diff. "mcp" reads "confirm" for an action
+     * MCP serves only after the person confirms each call, true or false for every other. The title is no exposure
+     * decision, so it is never there.
      *
-     * @return array{class: string, effect: string|null, web: bool, agents: list<string>, mcp: bool, tenant_scoped: bool, initializes?: list<string>}
+     * @return array{class: string, effect: string|null, web: bool, agents: list<string>, mcp: bool|'confirm', tenant_scoped: bool, initializes?: list<string>, additive?: true, open_world?: true}
      */
     public function toSnapshot(): array
     {
@@ -251,9 +267,11 @@ final class Entry
             'effect' => $this->effect?->value,
             'web' => $this->allows(Surface::Http),
             'agents' => $this->toolsets,
-            'mcp' => $this->allows(Surface::Mcp),
+            'mcp' => $this->confirmsOnMcp() ? 'confirm' : $this->allows(Surface::Mcp),
             'tenant_scoped' => $this->tenantScoped,
             ...($this->initializes === [] ? [] : ['initializes' => $this->initializes]),
+            ...($this->additive ? ['additive' => true] : []),
+            ...($this->openWorld ? ['open_world' => true] : []),
         ];
     }
 
@@ -263,6 +281,16 @@ final class Entry
     public function allows(Surface $surface): bool
     {
         return in_array($surface, $this->surfaces, true);
+    }
+
+    /**
+     * Whether MCP serves the action only after the person confirms each call: a Destructive or External action whose
+     * #[Expose(mcp: 'confirm')] opened MCP, the only way such an action opens it. Derived from the surfaces and the
+     * effect, so the manifest stores nothing new.
+     */
+    public function confirmsOnMcp(): bool
+    {
+        return $this->allows(Surface::Mcp) && $this->effect?->isModelSafe() === false;
     }
 
     /**
@@ -330,6 +358,14 @@ final class Entry
         }
 
         return (string) ($defaults['errorBag'] ?? 'default');
+    }
+
+    /**
+     * A declared or stored title: a non-empty string, or null.
+     */
+    private static function title(mixed $title): ?string
+    {
+        return is_string($title) && $title !== '' ? $title : null;
     }
 
     /**

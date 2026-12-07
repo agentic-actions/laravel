@@ -3,6 +3,7 @@
 namespace AgenticActions\Security;
 
 use AgenticActions\Contracts\ReadsTokenGrants;
+use AgenticActions\Effect;
 use AgenticActions\Mcp\McpMount;
 use AgenticActions\OAuth\McpConnection;
 use Illuminate\Auth\SessionGuard;
@@ -15,7 +16,6 @@ use Laravel\Passport\AccessToken;
 use Laravel\Passport\TransientToken as PassportTransientToken;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\TransientToken;
-use WeakMap;
 
 /**
  * The default token reader. It knows the session guard, Sanctum and Passport, and fails closed for every other guard.
@@ -30,14 +30,6 @@ final class TokenGrants implements ReadsTokenGrants
      * @var array<string, true>
      */
     private array $noticed = [];
-
-    /**
-     * Each Passport token's connection, or false for none, looked up once per token object: every request's token is a
-     * new object, so nothing outlives the request.
-     *
-     * @var WeakMap<AccessToken<mixed>, McpConnection|false>|null
-     */
-    private ?WeakMap $connections = null;
 
     /**
      * Read the grants the guard that authenticated the request gives.
@@ -98,8 +90,8 @@ final class TokenGrants implements ReadsTokenGrants
     }
 
     /**
-     * A Passport token's read and write scopes that its connection's approval named, only on the package MCP route
-     * the connection names, plus its tenant grant. A token with no client or no connection, and every other scope,
+     * A Passport token's scopes that its connection's approval named, only on the package MCP route the connection
+     * names (a tenant's connection also on the base path while it takes a tenant argument), plus its tenant grant. A token with no client or no connection, and every other scope,
      * grant nothing.
      *
      * @upstream A Passport token counts only on the MCP path its connection names.
@@ -109,24 +101,22 @@ final class TokenGrants implements ReadsTokenGrants
      */
     private function passport(AccessToken $token, ?Authenticatable $actor): array
     {
-        $attributes = $token->toArray();
-        $client = $attributes['oauth_client_id'] ?? null;
         $route = request()->route();
 
-        if (! is_string($client) || $client === '' || ! $actor instanceof Model || ! $route instanceof Route || $route->getAction(McpMount::MARK) !== true) {
+        if (! $actor instanceof Model || ! $route instanceof Route || $route->getAction(McpMount::MARK) !== true) {
             return [];
         }
 
-        $this->connections ??= new WeakMap;
-        $connection = $this->connections[$token] ??= McpConnection::for($actor)->where('client_id', $client)->first() ?? false;
-        $scopes = array_values(array_intersect((array) ($attributes['oauth_scopes'] ?? []), [config('agentic-actions.abilities.read'), config('agentic-actions.abilities.write')], $connection === false ? [] : (array) $connection->scopes));
+        $connection = McpConnection::of($token, $actor);
+        $scopes = array_values(array_intersect((array) ($token->toArray()['oauth_scopes'] ?? []), array_map(fn (Effect $effect): mixed => config("agentic-actions.abilities.{$effect->value}"), Effect::cases()), $connection === null ? [] : (array) $connection->scopes));
         $prefix = (string) config('agentic-actions.abilities.tenant');
-        $model = config('agentic-actions.tenant.model');
 
+        // A tenant's connection counts on its tenant's path, and on the base path while it takes a tenant argument,
+        // where it is narrowed to that tenant: both reach that tenant's actions alone.
         return match (true) {
-            $connection === false => [],
-            $connection->tenant_type === null => $route->getName() === McpMount::ROUTE ? $scopes : [],
-            $prefix === '' || ! is_string($model) || ! is_subclass_of($model, Model::class) || $connection->tenant_type !== (new $model)->getMorphClass() => [],
+            $connection === null, ! $connection->countsOn($route) => [],
+            $connection->tenant_type === null => $scopes,
+            $prefix === '' => [],
             default => [...$scopes, $prefix.$connection->tenant_id],
         };
     }

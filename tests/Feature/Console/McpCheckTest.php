@@ -2,6 +2,7 @@
 
 use AgenticActions\Console\Checks;
 use AgenticActions\Console\Finding;
+use AgenticActions\Contracts\ListsTenants;
 use AgenticActions\Discovery\ActionRegistry;
 use AgenticActions\Discovery\Snapshot;
 use AgenticActions\Exposure\ClassExposure;
@@ -19,8 +20,14 @@ use Tests\Fixtures\Actions\TeamNote;
 use Tests\Fixtures\Checks\McpAccount;
 use Tests\Fixtures\Checks\McpNamed;
 use Tests\Fixtures\Checks\McpRoutes;
+use Tests\Fixtures\Checks\Stores\ListStores;
+use Tests\Fixtures\Checks\Stores\StoreInSchema;
 use Tests\Fixtures\Checks\TenantKeyInSchema;
 use Tests\Fixtures\Install\PassportUser;
+use Tests\Fixtures\Mcp\Stores\AccountName;
+use Tests\Fixtures\Mcp\Stores\StoreDirectory;
+use Tests\Fixtures\Mcp\Stores\StorePosts;
+use Workbench\App\Models\Team;
 use Workbench\App\Models\User;
 
 /*
@@ -234,6 +241,88 @@ describe('the MCP route', function () {
     });
 });
 
+describe('the base path on its own host', function () {
+    beforeEach(function () {
+        config(['agentic-actions.mcp.url' => 'https://mcp.example.com', 'agentic-actions.mcp.path' => 'mcp']);
+    });
+
+    it('passes the package\'s routes bound to the host of mcp.url, beside an app route bound to another host', function () {
+        Route::domain('localhost')->post('mcp', fn () => 'mine');
+        McpRoutes::mount('mcp', domain: 'mcp.example.com');
+
+        expect(mcpFindings([CreateNote::class], 'MCP route', 'MCP URL'))->toBe([]);
+    });
+
+    it('fails an app route that answers on every host, naming it and the fix', function () {
+        Route::post('mcp', fn () => 'mine')->name('assistant');
+
+        expect(mcpFindings([CreateNote::class], 'MCP route'))->toBe([
+            ['fail', 'MCP route', 'The route [POST mcp] (assistant) answers on every host, so it holds [mcp] on mcp.example.com and the package did not mount there. Bind it to your app\'s host with Route::domain(), or move it.'],
+        ]);
+    });
+
+    it('fails an app route bound to the host of mcp.url as it fails one at the path', function () {
+        Route::domain('mcp.example.com')->post('mcp', fn () => 'mine');
+
+        expect(mcpFindings([CreateNote::class], 'MCP route'))->toBe([
+            ['fail', 'MCP route', "The route [POST mcp.example.com/mcp] is not the package's MCP server, so the package did not mount there. Move that route, or set agentic-actions.mcp.path (or tenant_path)."],
+        ]);
+    });
+
+    it('warns when only an app route on another host, or the package\'s route cached for another host, is there', function (?string $domain, bool $package) {
+        if ($package) {
+            McpRoutes::mount('mcp', domain: $domain);
+        } else {
+            Route::domain((string) $domain)->post('mcp', fn () => 'mine');
+        }
+
+        expect(mcpFindings([CreateNote::class], 'MCP route'))->toBe([
+            ['warn', 'MCP route', 'Nothing answers POST [mcp] on mcp.example.com. After changing MCP settings, run php artisan route:cache again and reload PHP-FPM.'],
+        ]);
+    })->with([
+        'an app route on the app\'s host' => ['localhost', false],
+        'the package\'s route on every host' => [null, true],
+        'the package\'s route on an older host' => ['old.example.com', true],
+    ]);
+
+    it('fails an mcp.url that is not an absolute http(s) origin, and checks no route at the base path', function (string $url) {
+        config(['agentic-actions.mcp.url' => $url]);
+
+        expect(mcpFindings([CreateNote::class], 'MCP URL', 'MCP route'))->toBe([
+            ['fail', 'MCP URL', "agentic-actions.mcp.url [{$url}] must be an absolute http(s) origin, a scheme and a host with no path, query or fragment, such as https://mcp.example.com."],
+        ]);
+    })->with([
+        'no scheme' => 'mcp.example.com',
+        'another scheme' => 'ftp://mcp.example.com',
+        'a path' => 'https://mcp.example.com/mcp',
+        'a query' => 'https://mcp.example.com/?x=1',
+        'a fragment' => 'https://mcp.example.com#top',
+        'credentials' => 'https://user:secret@mcp.example.com',
+        'a space' => 'https://mcp example.com',
+    ]);
+
+    it('passes an origin with a trailing slash, capitals or a port', function (string $url) {
+        config(['agentic-actions.mcp.url' => $url]);
+        McpRoutes::mount('mcp', domain: 'mcp.example.com');
+
+        expect(mcpFindings([CreateNote::class], 'MCP URL', 'MCP route'))->toBe([]);
+    })->with(['https://mcp.example.com/', 'https://MCP.example.com:8443']);
+
+    it('warns for plain http outside the local and testing environments', function () {
+        config(['agentic-actions.mcp.url' => 'http://mcp.example.com']);
+        McpRoutes::mount('mcp', domain: 'mcp.example.com');
+
+        $testing = mcpFindings([CreateNote::class], 'MCP URL');
+
+        $this->app['env'] = 'production';
+
+        expect($testing)->toBe([])
+            ->and(mcpFindings([CreateNote::class], 'MCP URL'))->toBe([
+                ['warn', 'MCP URL', 'agentic-actions.mcp.url [http://mcp.example.com] is plain http, so MCP tokens cross the network readable. Serve the base path over https.'],
+            ]);
+    });
+});
+
 describe('token routes', function () {
     it('warns about a route on the MCP guard that checks no ability', function () {
         McpRoutes::mount('mcp/actions');
@@ -288,4 +377,38 @@ it('reports nothing about MCP when no action allows it', function () {
     config(['agentic-actions.mcp.middleware' => ['auth:web']]);
 
     expect(mcpFindings([PlainNote::class, TenantKeyInSchema::class], 'MCP guard', 'MCP route', 'Token routes'))->toBe([]);
+});
+
+describe('the tenant argument', function () {
+    beforeEach(function () {
+        config(['agentic-actions.tenant.model' => Team::class, 'agentic-actions.mcp.tenant_argument' => 'store', 'agentic-actions.tenant.directory' => StoreDirectory::class]);
+    });
+
+    it('passes a tenant model, a directory, and actions that leave the argument and the list tool free', function () {
+        expect(mcpFindings([StorePosts::class, AccountName::class], 'MCP tenant argument'))->toBe([]);
+    });
+
+    it('fails an argument without a tenant model, a directory, or a directory that lists tenants', function (array $config, string $message) {
+        config($config);
+
+        expect(mcpFindings([StorePosts::class], 'MCP tenant argument'))->toBe([['fail', 'MCP tenant argument', $message]]);
+    })->with([
+        'a name a schema cannot take' => [['agentic-actions.mcp.tenant_argument' => 'Store Name'], 'agentic-actions.mcp.tenant_argument must be a lowercase name of letters, digits and underscores, such as store.'],
+        'no tenant model' => [['agentic-actions.tenant.model' => null], 'agentic-actions.mcp.tenant_argument [store] is set, but agentic-actions.tenant.model is null, so no action is tenant-scoped. Set the tenant model, or remove the argument.'],
+        'no directory' => [['agentic-actions.tenant.directory' => null], 'agentic-actions.mcp.tenant_argument [store] is set, but agentic-actions.tenant.directory is null, so the base MCP path cannot list a person\'s tenants and serves no tenant-scoped action. Name a class that implements '.ListsTenants::class.'.'],
+        'a directory that lists nothing' => [['agentic-actions.tenant.directory' => StorePosts::class], 'agentic-actions.tenant.directory ['.StorePosts::class.'] must be a class that implements '.ListsTenants::class.'.'],
+    ]);
+
+    it('fails an action named like the list tool, and a tenant-scoped one with a field named like the argument', function () {
+        expect(mcpFindings([StorePosts::class, ListStores::class, StoreInSchema::class], 'MCP tenant argument'))->toBe([
+            ['fail', 'MCP tenant argument', ListStores::class.' is named [list-stores], the tool the base MCP path lists the tenants with, so MCP clients reach only one of them. Rename the action, or the argument.'],
+            ['fail', 'MCP tenant argument', StoreInSchema::class.' has an input field [store], the name the base MCP path gives the tenant argument, so it is not available there. Rename the field, or the argument.'],
+        ]);
+    });
+
+    it('reads nothing while the argument is unset', function () {
+        config(['agentic-actions.mcp.tenant_argument' => null]);
+
+        expect(mcpFindings([StorePosts::class, ListStores::class, StoreInSchema::class], 'MCP tenant argument'))->toBe([]);
+    });
 });

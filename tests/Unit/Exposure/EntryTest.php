@@ -6,6 +6,7 @@ use AgenticActions\Exposure\ClassExposure;
 use AgenticActions\Exposure\Entry;
 use AgenticActions\Support\PackageStatus;
 use AgenticActions\Surface;
+use Illuminate\Support\Arr;
 use Tests\Fixtures\Actions\ArchiveNoteAction;
 use Tests\Fixtures\Actions\ChildNote;
 use Tests\Fixtures\Actions\CreateNote;
@@ -17,6 +18,8 @@ use Tests\Fixtures\Actions\TracedNote;
 use Tests\Fixtures\Initialize\InitializingDataset;
 use Tests\Fixtures\Initialize\InitializingWrite;
 use Tests\Fixtures\Initialize\ShowShareLink;
+use Tests\Fixtures\Mcp\Extra\McpAddPost;
+use Tests\Fixtures\Mcp\Extra\McpEmailPost;
 use Tests\Fixtures\Misconfigured\DestructiveForAgents;
 
 beforeEach(fn () => TracedNote::reset());
@@ -139,6 +142,40 @@ it('round-trips the manifest row', function () {
 
     expect($followed->toManifest()['follow_link'])->toBeTrue()
         ->and(Entry::fromManifest($followed->toManifest()))->toEqual($followed);
+});
+
+it('reads $additive, $openWorld and $title, and keeps each set one in the manifest row', function () {
+    $entry = Entry::fromClass(McpAddPost::class);
+    $open = Entry::fromClass(McpEmailPost::class);
+
+    expect([$entry->additive, $entry->openWorld, $entry->title])->toBe([true, false, 'Add a draft post'])
+        ->and([$open->additive, $open->openWorld, $open->title])->toBe([false, true, null])
+        ->and(Arr::only($entry->toManifest(), ['additive', 'open_world', 'title']))->toBe(['additive' => true, 'title' => 'Add a draft post'])
+        ->and(Arr::only($open->toManifest(), ['additive', 'open_world', 'title']))->toBe(['open_world' => true])
+        ->and(Entry::fromManifest($entry->toManifest()))->toEqual($entry)
+        ->and(Entry::fromManifest($open->toManifest()))->toEqual($open);
+});
+
+it('writes additive and open_world in the snapshot row only when set, and never the title', function () {
+    $this->usePackages(['laravel/ai' => PackageStatus::Missing]);
+
+    expect(Entry::fromClass(McpAddPost::class)->toSnapshot())->toBe([
+        'class' => McpAddPost::class,
+        'effect' => 'write',
+        'web' => true,
+        'agents' => [],
+        'mcp' => true,
+        'tenant_scoped' => false,
+        'additive' => true,
+    ])->and(Entry::fromClass(McpEmailPost::class)->toSnapshot())->toBe([
+        'class' => McpEmailPost::class,
+        'effect' => 'write',
+        'web' => true,
+        'agents' => [],
+        'mcp' => true,
+        'tenant_scoped' => false,
+        'open_world' => true,
+    ]);
 });
 
 it('builds the snapshot row', function () {

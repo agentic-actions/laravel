@@ -289,7 +289,7 @@ describe('Destructive and External actions', function () {
         expect([$hidden->status(), $hidden->json('error.code')])->toBe([$unknown->status(), $unknown->json('error.code')])
             ->and($unknown->json('error.message'))->toBe('Tool [no-such-tool] not found.')
             ->and(Recorder::$runs)->toBe([])
-            ->and(ClassExposure::of(HostilePublish::class)->skipped['mcp'])->toBe('effect external: MCP has no confirmation step');
+            ->and(ClassExposure::of(HostilePublish::class)->skipped['mcp'])->toBe('effect external: offered to MCP only with #[Expose(mcp: \'confirm\')], which waits for the person on every call');
     });
 
     it('never reaches one through a listed Write whose code builds its own context', function () {

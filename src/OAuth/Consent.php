@@ -4,6 +4,7 @@ namespace AgenticActions\OAuth;
 
 use AgenticActions\Approvals\ApprovalCard;
 use AgenticActions\Effect;
+use AgenticActions\Tenancy\Listing;
 use Illuminate\Contracts\Support\Arrayable;
 use Illuminate\Contracts\Support\Responsable;
 use Illuminate\Database\Eloquent\Model;
@@ -42,7 +43,9 @@ final class Consent implements Arrayable, Responsable
         $uri = is_string($uri = $request->query('redirect_uri')) ? $uri : (string) (((array) $client->getAttribute('redirect_uris'))[0] ?? '');
         [$scheme, $host] = [strtolower((string) parse_url($uri, PHP_URL_SCHEME)), (string) parse_url($uri, PHP_URL_HOST)];
         $web = in_array($scheme, ['http', 'https'], true);
-        $tenant = $request->attributes->get(BindConsent::ATTRIBUTE)['tenant'] ?? null;
+        $resource = $request->attributes->get(BindConsent::ATTRIBUTE);
+        $tenant = $resource['tenant'] ?? null;
+        $choices = $resource['choices'] ?? null;
         $name = $tenant instanceof Model ? $tenant->getAttribute('name') : null;
         $url = route('passport.authorizations.approve');
         $fields = ['_token' => csrf_token(), 'state' => (string) $request->query('state'), 'client_id' => (string) $client->getKey(), 'auth_token' => $parameters['authToken']];
@@ -52,6 +55,7 @@ final class Consent implements Arrayable, Responsable
             'client' => ApprovalCard::text((string) $client->getAttribute('name')),
             'redirect' => ['host' => $web ? $host : $scheme.'://', 'local' => ! $web || in_array($host, ['localhost', '127.0.0.1', '[::1]'], true)],
             'tenant' => $tenant instanceof Model ? ApprovalCard::text((string) (is_string($name) && $name !== '' ? $name : $tenant->getRouteKey())) : null,
+            'choices' => is_array($choices) ? self::choices($choices) : null,
             'abilities' => array_map(self::ability(...), $parameters['scopes']),
             'person' => ApprovalCard::text((string) (data_get($parameters['user'], 'email') ?? data_get($parameters['user'], 'name'))),
             'approve' => ['url' => $url, 'method' => 'POST', 'fields' => $fields],
@@ -61,7 +65,9 @@ final class Consent implements Arrayable, Responsable
 
     /**
      * The consent as an Inertia page or a view receives it: app, client, redirect {host, local}, tenant (its name, or
-     * null), abilities (one sentence each), person, approve {url, method, fields} and deny {url, method, fields}.
+     * null), choices (null, or the tenants the base path offers: {field, label, options: list<{value, name, address}>},
+     * the first option, every tenant, chosen by default, its value posted with approve under field), abilities (one
+     * sentence each), person, approve {url, method, fields} and deny {url, method, fields}.
      *
      * @return array<string, mixed>
      */
@@ -83,6 +89,25 @@ final class Consent implements Arrayable, Responsable
         }
 
         return response()->view('agentic-actions::consent', $this->data);
+    }
+
+    /**
+     * The choice the base path's screen offers: every tenant, then each available one by name and address.
+     *
+     * @param  array<array-key, mixed>  $listings
+     * @return array{field: string, label: string, options: list<array{value: string, name: string, address: string|null}>}
+     */
+    private static function choices(array $listings): array
+    {
+        $options = [['value' => '', 'name' => BindConsent::line('all_tenants'), 'address' => null]];
+
+        foreach ($listings as $listing) {
+            if ($listing instanceof Listing) {
+                $options[] = ['value' => $listing->key(), 'name' => $listing->name, 'address' => $listing->handle];
+            }
+        }
+
+        return ['field' => BindConsent::FIELD, 'label' => BindConsent::line('choose'), 'options' => $options];
     }
 
     /**

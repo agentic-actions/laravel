@@ -13,8 +13,15 @@ function registerAgain(): void
 it('ships the mcp and feed defaults', function () {
     expect(config('agentic-actions.mcp'))->toBe([
         'path' => 'mcp/actions',
+        'url' => null,
         'tenant_path' => null,
         'tenant_pattern' => null,
+        'tenant_argument' => null,
+        'list_tenants_limit' => 10,
+        'sanctum_all_tenants' => false,
+        'never' => [],
+        'confirm_code' => true,
+        'confirm_ttl' => 600,
         'middleware' => ['auth:sanctum', 'throttle:agentic-actions-mcp'],
         'per_minute' => 60,
     ])->and(config('agentic-actions.feed'))->toBe(['enabled' => true, 'window' => 600]);
@@ -37,8 +44,15 @@ it('keeps a partial group\'s other defaults, and a null the app sets', function 
         ->and(config('agentic-actions.reads.guard'))->toBeTrue()
         ->and(config('agentic-actions.mcp'))->toBe([
             'path' => null,
+            'url' => null,
             'tenant_path' => 'mcp/t/{tenant}',
             'tenant_pattern' => null,
+            'tenant_argument' => null,
+            'list_tenants_limit' => 10,
+            'sanctum_all_tenants' => false,
+            'never' => [],
+            'confirm_code' => true,
+            'confirm_ttl' => 600,
             'middleware' => ['auth:sanctum', 'throttle:agentic-actions-mcp'],
             'per_minute' => 60,
         ])

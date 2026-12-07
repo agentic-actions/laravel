@@ -48,9 +48,9 @@ These cover the MCP server the package mounts. See [MCP](mcp.md) for the recipe 
 
 - Over MCP an ability counts only when the token lists it by name. `*` never counts, and a session grants nothing.
 
-- A token bound to a tenant reaches only that tenant's path, and the tenant path serves only tenant-scoped actions, so a bound token never reaches an account-level action. An unknown tenant and a tenant the person does not belong to answer the same empty tool list, with the same instructions in the same language.
+- A token bound to a tenant reaches only that tenant's path, and the tenant path serves only tenant-scoped actions, so a bound token never reaches an account-level action. While the base path takes a tenant argument, the bound token also works there, in its tenant alone, and still reaches no account-level action. An unknown tenant and a tenant the person does not belong to answer the same empty tool list, with the same instructions in the same language.
 
-- Destructive and External actions are never listed or run over MCP.
+- A Destructive or External action is listed and run over MCP only when its `#[Expose]` says `mcp: 'confirm'`, only for a token that names its ability (an OAuth connection's only when the person approved that scope), and each call runs only after the person confirms that one call. A client that shows forms asks the person itself. Any other client gets a one-time code bound to the bearer token, person, tenant, action and arguments, good for one run within `mcp.confirm_ttl` seconds and spent by any call of the same token it does not fit (a guard that reads its credential from anywhere but the `Authorization: Bearer` header binds it to the person alone); that code passes through the client's model, so it proves which call was described, not that a person read the card: a model following instructions hidden in data it read can send it back unasked. `mcp.confirm_code` false gives no code, so a client without forms is refused such a call and only a form confirms it. `mcp.never` keeps the actions it names off MCP whatever their `#[Expose]` says, and the MCP door refuses them as not found.
 
 - MCP tools advertise exactly what agents are offered: forbidden keys never appear, arguments are cut to what was advertised, and `agentSchema()` input is translated by `fromAgent()`.
 
@@ -58,19 +58,23 @@ These cover the MCP server the package mounts. See [MCP](mcp.md) for the recipe 
 
 - The MCP mount never replaces a route, and `actions:check` fails when a route at `mcp.path` or `mcp.tenant_path` is not the package's.
 
+- With `mcp.tenant_argument` set, the base path runs a tenant-scoped action only in a tenant the app's directory lists for that person, that is an instance of `tenant.model` the person passes membership for, and that the directory marks available, read again on every request; then membership, abilities, `authorize()` and validation run in that tenant as on the tenant path. A value that could name two tenants is refused as ambiguous rather than ranked. A token with a `tenant:{key}` grant runs only in that tenant and never searches the directory by a call's value; one with two tenant grants runs nowhere. A Sanctum token with no tenant grant reaches no tenant there unless `mcp.sanctum_all_tenants` is on. Every sentence a call answers names the tenant it ran in, and a tenant's name or address reaches only a token whose abilities reach a tenant-scoped tool: list-stores needs the Read ability, and a call of a tool the token's abilities do not reach answers as an unknown tool. Names are quoted without the double quotes they were given, and the instructions tell the model a name is only a name.
+
 - Every MCP request counts against a per-minute budget per person, whatever token or tenant path it uses.
 
 - `actions:check` warns about routes on the MCP guard that check no ability, since an MCP token reaches them too.
 
-- An OAuth client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved, on this app's host, within the read and write scopes they approved. A token without a connection, one on any other route, and one whose only scopes are `mcp:use`, `*` or scopes of the app's own reach nothing.
+- An OAuth client's token reaches no action except, through the package's MCP server, on the MCP URL the person approved (a connection for one tenant also on that tenant's other URL, the base path while it takes a tenant argument or the tenant's path, in that tenant alone), on this app's host, within the scopes they approved; a Destructive or External scope reaches only the actions that opted in with `#[Expose(mcp: 'confirm')]`, each call after it is confirmed. A token without a connection, or with one that does not count on that URL, answers 401 with `invalid_token` on the package's MCP URLs, and one on any other route, or whose only scopes are `mcp:use`, `*` or scopes of the app's own, reaches nothing. A package consent never grants `mcp:use`, the scope of the app's other MCP servers.
 
 - An OAuth token is a Passport token and, like any, signs the person in on every route of a Passport guard. `actions:check` fails such a route that checks no scope while registration is open.
 
 - The consent screen appears for every authorization naming one of the package's MCP URLs. It names the client, where its answer goes and the tenant, cannot be framed, and only an approval of the screen the person saw, by that person, records a connection. The Allow of a screen the person denied changes nothing.
 
+- While the base path takes a tenant argument, its screen offers every tenant or one the person may use now, and a person with none is refused. At Allow the person's tenants are read again before anything is revoked or issued: an empty choice connects every tenant, the key of a tenant offered now narrows the connection to it, and anything else, a list, a tenant the person left after the screen, or another person's, answers 403 and changes nothing. A tenant path's connection is always its path's tenant, whatever an approval posts.
+
 - Approving revokes every token, refresh token and unused code the client held for the person before, and the connection records the scopes the person approved: any token of that client and person reaches no more than the last screen they approved.
 
-- The package's MCP URLs take only S256 PKCE and only the path's scopes, from clients limited to the authorization code and refresh grants whose redirect addresses are plain ASCII with no backslash. The scopes it registers are read and write only.
+- The package's MCP URLs take only S256 PKCE and only the path's scopes, from clients limited to the authorization code and refresh grants whose redirect addresses are plain ASCII with no backslash. The scopes it registers are the four effects' abilities, and a path offers only those its actions need.
 
 - Revoking a connection stops new calls at once. Runs already queued keep the grants they captured, as for any token.
 
@@ -148,7 +152,7 @@ These cover [datasets](data.md#datasets), where a model chooses the question and
 
 These cover an agent's Destructive and External calls. See [confirmations](copilot.md#confirmations) for the recipe they assume.
 
-- An agent runs a Destructive or External action only after a person confirms that one call, and only an agent whose conversations laravel/ai stores is ever offered one. MCP clients are never offered one.
+- An agent runs a Destructive or External action only after a person confirms that one call, and only an agent whose conversations laravel/ai stores is ever offered one. An MCP client is offered one only when the action says `mcp: 'confirm'` (see [MCP](#mcp)).
 
 - An agent cannot switch the confirmation off.
 

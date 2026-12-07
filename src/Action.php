@@ -52,6 +52,24 @@ abstract class Action
     protected bool $idempotent = false;
 
     /**
+     * A hint only, for a Write that only creates, adds or duplicates: MCP clients are told it destroys nothing
+     * (destructiveHint false). Never for a Write that replaces, reorders or removes. actions:check fails it on any
+     * other effect.
+     */
+    protected bool $additive = false;
+
+    /**
+     * A hint only (MCP's openWorldHint), for an action that reaches outside the app: it sends email or calls a third
+     * party. An External action always sends it.
+     */
+    protected bool $openWorld = false;
+
+    /**
+     * The human title MCP clients show. Null means the name as a headline: create-post is "Create Post".
+     */
+    protected ?string $title = null;
+
+    /**
      * Neutral invalidation keys a success makes stale. The Inertia adapter reads them as prop keys and cache tags.
      *
      * @var list<string>

@@ -7,6 +7,7 @@ use AgenticActions\ActionContext;
 use AgenticActions\Ai\Concerns\InteractsWithActions;
 use AgenticActions\Ai\ConfirmingAgents;
 use AgenticActions\Attributes\Expose;
+use AgenticActions\Contracts\ListsTenants;
 use AgenticActions\Contracts\ProposesCalls;
 use AgenticActions\Contracts\ReadsTokenGrants;
 use AgenticActions\Datasets\Dataset;
@@ -23,6 +24,8 @@ use AgenticActions\Feed\ChangesController;
 use AgenticActions\Http\ActionRequest;
 use AgenticActions\Http\RestRegistrar;
 use AgenticActions\Mcp\McpMount;
+use AgenticActions\Mcp\McpTool;
+use AgenticActions\Mcp\TenantArgument;
 use AgenticActions\MissingContext;
 use AgenticActions\OAuth\Discovery;
 use AgenticActions\OAuth\McpConnection;
@@ -183,6 +186,8 @@ final class Checks
             ...$this->httpOnly($subjects),
             ...$this->abilities(),
             ...$this->mcp($subjects, $routes),
+            ...$this->tenantArgument($subjects),
+            ...$this->mcpNever($scan),
             ...$this->oauth($subjects),
             ...$this->cacheStore($subjects),
             ...$this->tables($scan, $subjects),
@@ -489,7 +494,8 @@ final class Checks
     }
 
     /**
-     * Effect: an action whose $effect is null exposes nothing remote.
+     * Effect: an action whose $effect is null exposes nothing remote; and $additive on any effect but Write, since only
+     * a Write that creates, adds or duplicates may tell MCP clients that it destroys nothing.
      *
      * @param  list<Subject>  $subjects
      * @return list<Finding>
@@ -499,8 +505,14 @@ final class Checks
         $findings = [];
 
         foreach ($subjects as $subject) {
-            if ($subject['entry']->effect === null) {
-                $findings[] = self::fail('Effect', "{$subject['entry']->class}: \$effect is undeclared, so nothing remote reaches it. Declare Effect::Read, Effect::Write, Effect::Destructive or Effect::External.");
+            $entry = $subject['entry'];
+
+            if ($entry->effect === null) {
+                $findings[] = self::fail('Effect', "{$entry->class}: \$effect is undeclared, so nothing remote reaches it. Declare Effect::Read, Effect::Write, Effect::Destructive or Effect::External.");
+            }
+
+            if ($entry->additive && $entry->effect !== Effect::Write) {
+                $findings[] = self::fail('Effect', "{$entry->class}: \$additive is set, but its effect is ".($entry->effect->value ?? 'undeclared').', and only a Write can be additive: it tells MCP clients that the action only creates, adds or duplicates. Remove $additive.');
             }
         }
 
@@ -1269,9 +1281,9 @@ final class Checks
     }
 
     /**
-     * Summary: an action a person confirms that agents are offered input for, whose card cannot say what the call acts
-     * on (no approvalSummary()), or could show a record authorize() never checked (an input-free authorize()). Key
-     * presence counts, whatever the key is named.
+     * Summary: an action a person confirms that agents or MCP clients are offered input for, whose card cannot say what
+     * the call acts on (no approvalSummary()), or could show a record authorize() never checked (an input-free
+     * authorize()). Key presence counts, whatever the key is named.
      *
      * @param  list<Subject>  $subjects
      * @return list<Finding>
@@ -1280,14 +1292,20 @@ final class Checks
     {
         $findings = [];
 
-        foreach (self::confirmed($subjects) as $subject) {
+        foreach ($subjects as $subject) {
+            $agents = self::confirmed([$subject]) !== [];
+
+            if (! $agents && ! $subject['entry']->confirmsOnMcp()) {
+                continue;
+            }
+
             $keys = array_map(strval(...), array_keys((array) ($this->advertisedNode($subject['action'])['properties'] ?? [])));
 
             if ($keys === []) {
                 continue;
             }
 
-            $offered = "{$subject['entry']->class}: agents are offered [".implode(', ', $keys).'], and a person confirms this action on a card, but ';
+            $offered = "{$subject['entry']->class}: ".($agents ? 'agents' : 'MCP clients').' are offered ['.implode(', ', $keys).'], and a person confirms this action on a card, but ';
 
             if (! self::overrides($subject['reflection'], 'approvalSummary')) {
                 $findings[] = self::fail('Summary', $offered.'approvalSummary() is not written, so the card cannot say what the call acts on. Build it from the validated input and the record authorize() allowed (https://agentic-actions.com/copilot#confirmations).');
@@ -1712,6 +1730,20 @@ final class Checks
             if ($reason === 'agentic-actions.mcp.tenant_path is null') {
                 $findings[] = self::warn('MCP route', "{$class} is tenant-scoped and allows MCP, but agentic-actions.mcp.tenant_path is null, so no MCP client can reach it. Set a tenant path such as mcp/t/{{$parameter}}.");
             }
+
+            // A confirmed action's call carries its code in "confirm", which would shadow a field of that name.
+            if (McpTool::codes() && $subject['entry']->confirmsOnMcp() && array_key_exists(McpTool::CONFIRM, (array) ($this->advertisedNode($subject['action'])['properties'] ?? []))) {
+                $findings[] = self::fail('MCP confirm', "{$class}: MCP confirms each of its calls with a code in the \"".McpTool::CONFIRM.'" argument, which its agent input also declares, so MCP clients cannot send that field. Rename the field.');
+            }
+        }
+
+        $url = (string) config('agentic-actions.mcp.url');
+
+        // MCP URL: an origin the base path cannot be bound to fails; plain http is fine on a developer's machine.
+        if ($reasons[false] === 'agentic-actions.mcp.url is not an absolute http(s) origin') {
+            $findings[] = self::fail('MCP URL', "agentic-actions.mcp.url [{$url}] must be an absolute http(s) origin, a scheme and a host with no path, query or fragment, such as https://mcp.example.com.");
+        } elseif (str_starts_with((string) McpMount::origin(), 'http://') && ! $this->app->environment('local', 'testing')) {
+            $findings[] = self::warn('MCP URL', "agentic-actions.mcp.url [{$url}] is plain http, so MCP tokens cross the network readable. Serve the base path over https.");
         }
 
         foreach ($tenanted ? [false, true] : [false] as $scope) {
@@ -1722,7 +1754,7 @@ final class Checks
             }
 
             if ($reasons[$scope] === null) {
-                array_push($findings, ...self::mcpRoute(trim($path, '/'), $routes));
+                array_push($findings, ...self::mcpRoute(trim($path, '/'), $routes, $scope ? null : McpMount::origin()));
             }
         }
 
@@ -1730,26 +1762,126 @@ final class Checks
     }
 
     /**
-     * MCP route, for a path that should mount: nothing there, or routes there that are not the package's.
+     * MCP tenant argument, while mcp.tenant_argument is set: the tenant model and a directory that lists tenants, a
+     * name a JSON schema property and the list tool can take, and no action that already uses either.
+     *
+     * @param  list<Subject>  $subjects
+     * @return list<Finding>
+     */
+    private function tenantArgument(array $subjects): array
+    {
+        $name = config('agentic-actions.mcp.tenant_argument');
+
+        if ($name === null || $name === '') {
+            return [];
+        }
+
+        if (! is_string($name) || preg_match('/^[a-z][a-z0-9_]*$/', $name) !== 1) {
+            return [self::fail('MCP tenant argument', 'agentic-actions.mcp.tenant_argument must be a lowercase name of letters, digits and underscores, such as store.')];
+        }
+
+        $directory = config('agentic-actions.tenant.directory');
+
+        if (config('agentic-actions.tenant.model') === null) {
+            return [self::fail('MCP tenant argument', "agentic-actions.mcp.tenant_argument [{$name}] is set, but agentic-actions.tenant.model is null, so no action is tenant-scoped. Set the tenant model, or remove the argument.")];
+        }
+
+        if (! is_string($directory) || $directory === '') {
+            return [self::fail('MCP tenant argument', "agentic-actions.mcp.tenant_argument [{$name}] is set, but agentic-actions.tenant.directory is null, so the base MCP path cannot list a person's tenants and serves no tenant-scoped action. Name a class that implements ".ListsTenants::class.'.')];
+        }
+
+        if (! class_exists($directory) || ! is_subclass_of($directory, ListsTenants::class)) {
+            return [self::fail('MCP tenant argument', "agentic-actions.tenant.directory [{$directory}] must be a class that implements ".ListsTenants::class.'.')];
+        }
+
+        $findings = [];
+        $list = TenantArgument::listTool();
+
+        foreach ($subjects as $subject) {
+            $entry = $subject['entry'];
+
+            if (! $entry->allows(Surface::Mcp)) {
+                continue;
+            }
+
+            if ($entry->name === $list) {
+                $findings[] = self::fail('MCP tenant argument', "{$entry->class} is named [{$list}], the tool the base MCP path lists the tenants with, so MCP clients reach only one of them. Rename the action, or the argument.");
+            }
+
+            $properties = (array) (rescue(fn (): array => $this->advertisedNode($subject['action']), [], false)['properties'] ?? []);
+
+            if ($entry->tenantScoped && array_key_exists($name, $properties)) {
+                $findings[] = self::fail('MCP tenant argument', "{$entry->class} has an input field [{$name}], the name the base MCP path gives the tenant argument, so it is not available there. Rename the field, or the argument.");
+            }
+        }
+
+        return $findings;
+    }
+
+    /**
+     * MCP never: an entry of agentic-actions.mcp.never that is not a discovered action's name or class (a typo would
+     * otherwise keep nothing off MCP), or that names an action whose #[Expose] asks for MCP by name (mcp: true or
+     * 'confirm'), which the list contradicts. A bare #[Expose] asks for nothing by name, so the list may take it off.
+     *
+     * @return list<Finding>
+     */
+    private function mcpNever(Scan $scan): array
+    {
+        $never = config('agentic-actions.mcp.never', []);
+
+        if (! is_array($never)) {
+            return [self::fail('MCP never', 'agentic-actions.mcp.never must be a list of action names or classes.')];
+        }
+
+        $findings = [];
+
+        foreach ($never as $value) {
+            $named = is_string($value) ? array_filter($scan->actions, fn (Entry $entry): bool => in_array(ltrim($value, '\\'), [$entry->name, $entry->class], true)) : [];
+
+            if ($named === []) {
+                $findings[] = self::fail('MCP never', 'agentic-actions.mcp.never names ['.(is_string($value) ? $value : get_debug_type($value)).'], which is no discovered action\'s name or class, so it keeps nothing off MCP. Fix the name, or remove it.');
+            }
+
+            foreach ($named as $entry) {
+                $mcp = ((new ReflectionClass($entry->class))->getAttributes(Expose::class)[0] ?? null)?->newInstance()->mcp;
+
+                if ($mcp === true || $mcp === Expose::CONFIRM) {
+                    $findings[] = self::fail('MCP never', "{$entry->class}: its #[Expose] names mcp, but agentic-actions.mcp.never names it, so MCP never serves it. Remove mcp from its #[Expose], or remove it from mcp.never.");
+                }
+            }
+        }
+
+        return $findings;
+    }
+
+    /**
+     * MCP route, for a path that should mount: nothing there for its host, or routes there that are not the package's.
+     * A path bound to mcp.url's origin is held by a route on that host or on every host, as McpMount::holds() reads it.
      *
      * @param  list<Route>  $routes
      * @return list<Finding>
      */
-    private static function mcpRoute(string $uri, array $routes): array
+    private static function mcpRoute(string $uri, array $routes, ?string $origin): array
     {
-        $held = array_filter($routes, fn (Route $route): bool => $route->uri() === $uri && array_intersect(['GET', 'HEAD', 'POST', 'DELETE'], $route->methods()) !== []);
+        $host = $origin === null ? null : (string) parse_url($origin, PHP_URL_HOST);
+        $held = array_filter($routes, fn (Route $route): bool => McpMount::holds($route, $uri, $origin));
 
-        if ($held === []) {
-            return [self::warn('MCP route', "Nothing answers POST [{$uri}]. After changing MCP settings, run php artisan route:cache again and reload PHP-FPM.")];
-        }
+        // The package's POST route carries the mark; Mcp::web() adds the GET and DELETE routes beside it. A marked
+        // route bound to another host than the configured one is a route cache built before the change.
+        $marked = array_filter($held, fn (Route $route): bool => $route->getAction(McpMount::MARK) === true);
 
-        // The package's POST route carries the mark; Mcp::web() adds the GET and DELETE routes beside it.
-        if (array_filter($held, fn (Route $route): bool => $route->getAction(McpMount::MARK) === true) !== []) {
+        if (array_filter($marked, fn (Route $route): bool => $route->getDomain() === $host) !== []) {
             return [];
         }
 
+        if ($held === [] || $marked !== []) {
+            return [self::warn('MCP route', "Nothing answers POST [{$uri}]".($host === null ? '' : " on {$host}").'. After changing MCP settings, run php artisan route:cache again and reload PHP-FPM.')];
+        }
+
         return array_values(array_map(
-            fn (Route $route): Finding => self::fail('MCP route', 'The route ['.implode('|', $route->methods())." {$uri}] is not the package's MCP server, so the package did not mount there. Move that route, or set agentic-actions.mcp.path (or tenant_path)."),
+            fn (Route $route): Finding => self::fail('MCP route', $host !== null && $route->getDomain() === null
+                ? 'The route ['.implode('|', $route->methods())." {$uri}]".($route->getName() === null ? '' : " ({$route->getName()})")." answers on every host, so it holds [{$uri}] on {$host} and the package did not mount there. Bind it to your app's host with Route::domain(), or move it."
+                : 'The route ['.implode('|', $route->methods()).' '.($route->getDomain() === null ? '' : $route->getDomain().'/')."{$uri}] is not the package's MCP server, so the package did not mount there. Move that route, or set agentic-actions.mcp.path (or tenant_path)."),
             $held,
         ));
     }
@@ -1897,7 +2029,9 @@ final class Checks
             default => null,
         };
 
-        $confirmations = self::confirmed($subjects, asking: true) === [] || in_array($driver, ['database', 'redis', 'memcached', 'dynamodb'], true) ? null : match ($driver) {
+        $waits = self::confirmed($subjects, asking: true) !== [] || array_filter($subjects, fn (array $subject): bool => $subject['entry']->confirmsOnMcp()) !== [];
+
+        $confirmations = ! $waits || in_array($driver, ['database', 'redis', 'memcached', 'dynamodb'], true) ? null : match ($driver) {
             'array', 'null' => "Confirmations and forms are kept in the [{$store}] cache store, which forgets them after each request, so every answer is refused. Use a database, redis, memcached or dynamodb store.",
             'apc', 'session', 'storage' => "Confirmations and forms are kept in the [{$store}] cache store ({$driver}), which cannot hold a lock, so every answer is refused. Use a database, redis, memcached or dynamodb store.",
             default => "Confirmations and forms are kept in the [{$store}] cache store ({$driver}). An answer is single-use only on a database, redis, memcached or dynamodb store every server shares. Use one of those.",

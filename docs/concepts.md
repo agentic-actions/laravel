@@ -16,6 +16,9 @@ An action declares facts as properties and behaviour as methods.
 | `$guests` | Lets a model-driven call run without a signed-in person, for a public support bot. Generated routes still need a user. |
 | `$followLink` | After an agent's successful call, the open page visits `redirectTo()`'s URL when it is on this site. Only for a `redirectTo()` built from the saved record. See [the copilot](copilot.md). |
 | `$idempotent` | A hint only, sent to MCP clients as `idempotentHint`. What a replay means stays your business. |
+| `$additive` | A hint only, for a Write that only creates, adds or duplicates: MCP clients get `destructiveHint: false`. Never set it on a Write that replaces, reorders or removes. `actions:check` fails it on any other effect. See [MCP](mcp.md#what-a-client-sees). |
+| `$openWorld` | A hint only, sent to MCP clients as `openWorldHint`: set it on an action that sends email or calls a third party. An External action always sends it. |
+| `$title` | The title MCP clients show for the tool. Null means the name as a headline: `create-post` is "Create Post". |
 | `$errorBag` | The error bag browser visits receive. A Laravel 13 `#[ErrorBag]` attribute on the class wins. |
 | `$validationMessagesToModel` | Sends validation messages, and not only the failing keys, to a model when the action raises a `ValidationException` itself. |
 | `$askForMissing` | A Read or Write action asks the person, in a form in the chat, for the fields a model's call left out or got wrong, instead of refusing the call. See [asking the person](asking.md). |
@@ -440,9 +443,10 @@ Code that catches a `Refusal` reads it with `key()`, `field()`, `statusCode()`, 
 #[Expose(agents: ['support'])]              // the "support" toolset only
 #[Expose(web: true, agents: ['default'])]   // both
 #[Expose(mcp: true)]                        // MCP only
+#[Expose(mcp: 'confirm')]                   // MCP, for a Destructive or External action: the person confirms each call
 ```
 
-A bare `#[Expose]` skips a surface the action cannot use quietly: agents and MCP for a Destructive or External action, agents while laravel/ai is not installed, MCP for an action without a description, the route for an action with an `agentSchema()`. Naming that surface explicitly is an error instead, except a toolset named for a Destructive or External action, which offers it to agents behind a confirmation. An error throws inside your test suite and on a local web request, fails `actions:cache` (and so `php artisan optimize`), and is reported in production while the surface stays closed. `actions:list` and `actions:check` show every decision with its reason.
+A bare `#[Expose]` skips a surface the action cannot use quietly: agents and MCP for a Destructive or External action, agents while laravel/ai is not installed, MCP for an action without a description, the route for an action with an `agentSchema()`. Naming that surface explicitly is an error instead, except a toolset named for a Destructive or External action, which offers it to agents behind a confirmation, and `mcp: 'confirm'`, which offers it to MCP clients behind one ([Confirmed actions](mcp.md#confirmed-actions)). An error throws inside your test suite and on a local web request, fails `actions:cache` (and so `php artisan optimize`), and is reported in production while the surface stays closed. `actions:list` and `actions:check` show every decision with its reason.
 
 The route is skipped for an `agentSchema()` because `schema()` is then the input `fromAgent()` builds, such as ids an agent never saw, not what a form sends, so a route to it is yours to write. When agents only need to give more fields than the web does, keep `schema()` alone and name those fields in [`requiredForAgents()`](asking.md#fields-only-a-model-must-give): the generated route stays.
 

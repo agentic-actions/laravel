@@ -50,8 +50,12 @@ it('describes the passport driver, and logs no notice for a Passport token', fun
     $logged = new ArrayObject;
     Event::listen(MessageLogged::class, fn (MessageLogged $event) => $logged->append($event->message));
 
+    $client = Client::factory()->create();
+    $connection = new McpConnection(['client_id' => $client->id, 'scopes' => ['actions:read']]);
+    $connection->user()->associate($this->alice)->tenant()->associate($this->acme)->save();
+
     expect(app(TokenGrants::class)->describe('api'))->toBe('passport')
-        ->and(toolsActingWith($this->alice, new AccessToken(['oauth_client_id' => 'no-such-client', 'oauth_scopes' => ['actions:read']]), '/mcp/t/acme'))->toBe([])
+        ->and(toolsActingWith($this->alice, new AccessToken(['oauth_client_id' => $client->id, 'oauth_scopes' => ['actions:read']]), '/mcp/t/acme'))->toBe(['list-team-posts'])
         ->and($logged->getArrayCopy())->toBe([]);
 });
 
@@ -76,11 +80,13 @@ it('grants nothing to a connected Passport token on a route that is not the pack
         ->and(McpConnection::for($this->alice)->exists())->toBeTrue();
 });
 
-it('grants nothing, and raises nothing, for a Passport::actingAs() token without a client', function () {
+it('answers a Passport::actingAs() token without a client with invalid_token, and raises nothing', function () {
     app('auth')->forgetGuards();
     Passport::actingAs($this->alice, ['actions:read', 'actions:write']);
 
-    expect(test()->postJson('/mcp/t/acme', JsonRpc::legacy('tools/list'), ['Accept' => 'application/json, text/event-stream'])->assertOk()->json('result.tools.*.name'))->toBe([]);
+    test()->postJson('/mcp/t/acme', JsonRpc::legacy('tools/list'), ['Accept' => 'application/json, text/event-stream'])
+        ->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/t/acme", scope="actions:read actions:write"');
 });
 
 it('lists the tenant\'s tools for the docs\' testing recipe: a connection, and a token naming its client', function () {

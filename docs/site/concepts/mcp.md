@@ -15,6 +15,8 @@ MCP clients such as Claude Code, Cursor and Claude Desktop reach your actions th
 
 The server answers at `mcp/actions`. When your actions are tenant-scoped, set `mcp.tenant_path` (such as `mcp/t/{team}`, with your `tenant.parameter` in the braces) and they are served there instead, one URL per tenant. Each Read or Write action whose `#[Expose]` allows MCP is one tool. See [Where it is mounted](/mcp#where-it-is-mounted).
 
+To give a person with several tenants one URL instead, set `mcp.tenant_argument` (such as `store`) and a tenant directory: the base path then serves the tenant-scoped actions too, each taking that argument, the server fills it in when the person has one tenant and asks which when they have several, and every answer names the tenant it ran in. See [One URL for every tenant](/mcp#one-url-for-every-tenant).
+
 ## A token names what it reaches
 
 A client connects with a person's token, and over MCP an ability counts only when the token names it: `actions:read`, `actions:write`, and `tenant:{key}` to bind it to one tenant. Your app mints it; the package ships no token page.

@@ -15,14 +15,20 @@ use Laravel\Mcp\Server;
 final class McpRoutes
 {
     /**
-     * Mcp::web()'s GET, DELETE and POST routes at the URI, the POST one named and marked as the package's; then
-     * refresh the name lookups, as the mount does.
+     * Mcp::web()'s GET, DELETE and POST routes at the URI, on one host when given, the POST one named and marked as
+     * the package's; then refresh the name lookups, as the mount does.
      */
-    public static function mount(string $uri, string $name = McpMount::ROUTE): Route
+    public static function mount(string $uri, string $name = McpMount::ROUTE, ?string $domain = null): Route
     {
-        $route = Mcp::web($uri, Server::class)
-            ->middleware((array) config('agentic-actions.mcp.middleware', []))
-            ->name($name);
+        $route = null;
+
+        Router::group($domain === null ? [] : ['domain' => $domain], function () use ($uri, $name, &$route): void {
+            $route = Mcp::web($uri, Server::class)
+                ->middleware((array) config('agentic-actions.mcp.middleware', []))
+                ->name($name);
+        });
+
+        assert($route instanceof Route);
 
         $route->setAction([...$route->getAction(), McpMount::MARK => true]);
 

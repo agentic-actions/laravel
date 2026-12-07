@@ -2,6 +2,7 @@
 
 use AgenticActions\OAuth\OAuthServiceProvider;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Laravel\Passport\Passport;
 use Tests\Fixtures\OAuth\Flow;
 
@@ -74,6 +75,8 @@ it('merges its scopes into Passport\'s, keeping the app\'s own scopes and descri
     expect(Passport::$scopes)->toBe([
         'actions:read' => 'The app\'s own words',
         'actions:write' => 'Create and change what you can change',
+        'actions:destructive' => 'Delete what you can delete',
+        'actions:external' => 'Act outside Laravel for you, such as sending messages',
         'admin' => 'Administer',
     ]);
 
@@ -84,4 +87,22 @@ it('merges its scopes into Passport\'s, keeping the app\'s own scopes and descri
         'actions:write' => 'Create and change what you can change',
         'mcp:use' => 'Use MCP server',
     ]);
+});
+
+it('points the challenge on the base path\'s own host at that host\'s metadata, and leaves the app\'s route at that URI on the app\'s host alone', function () {
+    $this->useOAuth(Flow::teams(['agentic-actions.mcp.url' => 'https://mcp.example.com', 'agentic-actions.mcp.path' => 'mcp']));
+
+    $this->mountRoutes(fn () => Route::domain('localhost')->post('mcp', fn (): string => 'the app'));
+
+    (new Flow($this))->mcp(null, 'https://mcp.example.com/mcp')
+        ->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="actions:read"');
+
+    $this->getJson('https://mcp.example.com/.well-known/oauth-protected-resource/mcp')
+        ->assertJsonPath('resource', 'https://mcp.example.com/mcp')
+        ->assertJsonPath('scopes_supported', ['actions:read']);
+
+    $this->post('http://localhost/mcp')->assertOk()->assertSee('the app')->assertHeaderMissing('WWW-Authenticate');
+
+    $this->getJson('http://localhost/.well-known/oauth-protected-resource/mcp')->assertJsonPath('scopes_supported', ['mcp:use']);
 });

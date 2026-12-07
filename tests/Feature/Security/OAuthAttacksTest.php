@@ -15,9 +15,11 @@ use Laravel\Passport\Passport;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 use Tests\Fixtures\Install\PassportUser;
 use Tests\Fixtures\Mcp\JsonRpc;
+use Tests\Fixtures\Mcp\Stores\StoreDirectory;
 use Tests\Fixtures\OAuth\Flow;
 use Tests\Fixtures\OAuth\Queued\QueueTeamPost;
 use Tests\Fixtures\Queue\Queued;
+use Tests\TestCase;
 use Workbench\App\Models\Post;
 use Workbench\App\Models\Team;
 use Workbench\App\Models\User;
@@ -91,6 +93,16 @@ function interleavedApprovals(array $first, array $second): array
 
     // Passport's code id is a fixed-width column, which Postgres pads.
     return [$answer, array_map(trim(...), Passport::authCode()->newQuery()->where('revoked', false)->pluck('id')->all())];
+}
+
+/**
+ * The scopes an access token's JWT carries.
+ *
+ * @return list<string>
+ */
+function jwtScopes(string $token): array
+{
+    return json_decode(base64_decode(strtr(explode('.', $token)[1], '-_', '+/')), true)['scopes'];
 }
 
 it('refuses a code used twice', function () {
@@ -204,7 +216,7 @@ it('reads a token sent with another person\'s session as nobody\'s mix: the sess
     expect(Post::query()->sole()->user_id)->toBe($this->alice->id);
 });
 
-it('grants nothing to another person\'s token for a client the first person connected', function () {
+it('answers another person\'s token for a client the first person connected with invalid_token', function () {
     $this->flow->connect($this->alice, 'http://localhost/mcp/t/acme');
 
     $bob = new Flow($this);
@@ -214,7 +226,7 @@ it('grants nothing to another person\'s token for a client the first person conn
     $bob->approve()->assertRedirect();
     $bob->token()->assertOk();
 
-    expect($bob->tools($bob->accessToken(), '/mcp/t/acme'))->toBe([]);
+    $bob->mcp($bob->accessToken(), '/mcp/t/acme')->assertUnauthorized()->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/t/acme", scope="actions:read actions:write"');
 });
 
 it('checks the client the query names, not one a JSON body names', function () {
@@ -272,8 +284,8 @@ it('keeps the URL the person approved when the token request names another', fun
     $token = $this->flow->accessToken();
 
     expect($this->flow->tools($token, '/mcp/t/acme'))->toBe(['create-team-post', 'list-team-posts'])
-        ->and($this->flow->tools($token, '/mcp/t/other'))->toBe([])
-        ->and($this->flow->tools($token, '/mcp/actions'))->toBe([]);
+        ->and($this->flow->refused($token, '/mcp/t/other'))->toBeTrue()
+        ->and($this->flow->refused($token, '/mcp/actions'))->toBeTrue();
 });
 
 it('refuses a tenant the person is not in, however the resource spells it', function (string $resource) {
@@ -400,6 +412,119 @@ it('widens no scope at a refresh, and takes no * on a package path', function ()
     $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme', 'actions:read *')->assertStatus(400);
 });
 
+it('grants no mcp:use through a package consent: not to the connection, the token, or the token a refresh issues', function () {
+    $this->flow->register();
+    $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme', 'actions:read mcp:use')->assertOk();
+
+    expect(session(BindConsent::SESSION)['scopes'])->toBe(['actions:read']);
+
+    $this->flow->approve()->assertRedirect();
+    $this->flow->token()->assertOk();
+    $issued = jwtScopes($this->flow->accessToken());
+    $this->flow->refresh()->assertOk();
+
+    expect(McpConnection::for($this->alice)->sole()->scopes)->toBe(['actions:read'])
+        ->and($issued)->toBe(['actions:read'])
+        ->and(jwtScopes($this->flow->accessToken()))->toBe(['actions:read'])
+        ->and(Passport::token()->newQuery()->pluck('scopes')->flatten()->unique()->values()->all())->toBe(['actions:read']);
+
+    $this->flow->refresh(scope: 'actions:read mcp:use')->assertStatus(400)->assertJsonPath('error', 'invalid_scope');
+});
+
+it('refuses a package consent asking only for mcp:use, and records nothing when its Allow is posted', function () {
+    $this->flow->register();
+
+    $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme', 'mcp:use')->assertStatus(400);
+
+    expect(session()->has(BindConsent::SESSION))->toBeFalse();
+
+    $this->flow->approve();
+
+    expect($this->flow->code)->toBeNull()
+        ->and(McpConnection::query()->count())->toBe(0);
+});
+
+/**
+ * Reload with the base path taking a "store" argument, Alice in Acme and Other and Bob in Bobs, and connect Alice's
+ * client to every store: the token.
+ */
+function storesConnectedToAll(TestCase $test): string
+{
+    StoreDirectory::reset();
+    (fn () => $this->useOAuth(Flow::stores()))->call($test);
+    $test->alice = User::factory()->create();
+    $test->bob = User::factory()->create();
+    $test->acme = Team::factory()->create(['name' => 'Acme', 'slug' => 'acme']);
+    $test->other = Team::factory()->create(['name' => 'Other', 'slug' => 'other']);
+    $test->acme->users()->attach($test->alice);
+    $test->other->users()->attach($test->alice);
+    Team::factory()->create(['name' => 'Bobs', 'slug' => 'bobs'])->users()->attach($test->bob);
+    $test->flow = new Flow($test);
+
+    return $test->flow->connect($test->alice, 'http://localhost/mcp');
+}
+
+/**
+ * Assert a refused store approval changed nothing: no code, the connection to every store as it was, no token revoked,
+ * and the earlier token still reaching both of Alice's stores.
+ */
+function assertStoresUnchanged(TestCase $test, string $token): void
+{
+    expect($test->flow->code)->toBeNull()
+        ->and(McpConnection::query()->sole()->tenant_id)->toBeNull()
+        ->and(Passport::authCode()->newQuery()->count())->toBe(1)
+        ->and(Passport::token()->newQuery()->where('revoked', true)->count())->toBe(0)
+        ->and($test->flow->mcp($token, '/mcp', 'tools/call', ['name' => 'store-posts', 'arguments' => ['store' => 'other']])->json('result.isError'))->toBeFalse();
+}
+
+it('refuses a store choice that is not one the screen offers now, before anything is revoked or issued', function (Closure $value) {
+    $token = storesConnectedToAll($this);
+    StoreDirectory::$unavailable[$this->acme->id] = 'Suspended.';
+    $this->flow->authorize($this->alice, 'http://localhost/mcp')->assertOk();
+
+    $this->flow->approve(['tenant' => $value($this)])
+        ->assertForbidden()
+        ->assertSee('You can no longer connect that store. Start connecting again and choose another.');
+
+    assertStoresUnchanged($this, $token);
+})->with([
+    'a list' => [fn ($test) => [(string) $test->other->id]],
+    'a list holding the empty choice' => [fn ($test) => ['']],
+    'the key of a store nobody joined' => [fn ($test) => (string) Team::factory()->create()->id],
+    'the key of another person\'s store' => [fn ($test) => (string) Team::query()->where('slug', 'bobs')->value('id')],
+    'the key of the person\'s store that is not available' => [fn ($test) => (string) $test->acme->id],
+    'the key with a leading zero' => [fn ($test) => '0'.$test->other->id],
+    'the store\'s address instead of its key' => [fn ($test) => 'other.shop.test'],
+]);
+
+it('refuses a store the person left between the screen and the approval, revoking nothing and recording no connection', function () {
+    $token = storesConnectedToAll($this);
+    $this->flow->authorize($this->alice, 'http://localhost/mcp')->assertOk();
+    $fresh = (new Flow($this))->register();
+    $fresh->authorize($this->alice, 'http://localhost/mcp')->assertOk();
+
+    $this->acme->users()->detach($this->alice);
+
+    $fresh->approve(['tenant' => (string) $this->acme->id])->assertForbidden();
+
+    expect($fresh->code)->toBeNull()
+        ->and(McpConnection::query()->where('client_id', $fresh->client)->exists())->toBeFalse();
+
+    $this->flow->authorize($this->alice, 'http://localhost/mcp')->assertOk();
+    $this->flow->approve(['tenant' => (string) $this->acme->id])->assertForbidden();
+
+    assertStoresUnchanged($this, $token);
+});
+
+it('binds a tenant path\'s connection to the path\'s tenant, whatever store the approval names', function () {
+    storesConnectedToAll($this);
+    $flow = new Flow($this);
+
+    $flow->connect($this->alice, 'http://localhost/mcp/t/acme', fields: ['tenant' => (string) $this->other->id]);
+
+    expect(McpConnection::query()->where('client_id', $flow->client)->sole()->tenant_id)->toBe($this->acme->id);
+});
+
 it('keeps a token left from an earlier grant to the scopes the person approved for the URL the connection moved to', function () {
     $acme = $this->flow->connect($this->alice, 'http://localhost/mcp/t/acme');
     $this->flow->authorize($this->alice, 'http://localhost/mcp/t/other', 'actions:read')->assertOk()->assertSee('Only in Other.');
@@ -412,7 +537,7 @@ it('keeps a token left from an earlier grant to the scopes the person approved f
     Passport::token()->newQuery()->whereKey($id)->update(['revoked' => false]);
 
     expect($this->flow->tools($acme, '/mcp/t/other'))->toBe(['list-team-posts'])
-        ->and($this->flow->tools($acme, '/mcp/t/acme'))->toBe([])
+        ->and($this->flow->refused($acme, '/mcp/t/acme'))->toBeTrue()
         ->and($this->flow->tools($this->flow->accessToken(), '/mcp/t/other'))->toBe(['list-team-posts']);
 })->group('database');
 
@@ -433,24 +558,27 @@ it('reads a Passport token on no Sanctum route, and a Sanctum token on no Passpo
         ->and($this->flow->tools($sanctum, '/mcp/t/acme'))->toBe(['list-team-posts']);
 });
 
-it('reaches nothing through a guard the reader does not know, or a Passport guard that reads another user model', function (array $config) {
+it('reaches nothing through a guard the reader does not know, or a Passport guard that reads another user model', function (array $config, int $status, ?string $challenge) {
     $this->useOAuth(Flow::teams($config));
     Auth::viaRequest('custom', fn () => User::query()->first());
     $alice = User::factory()->create();
     $flow = new Flow($this);
     $token = $flow->connect($alice, 'http://localhost/mcp/actions', 'actions:read');
+    $response = $flow->mcp($token, '/mcp/actions')->assertStatus($status);
 
-    expect($flow->tools($token, '/mcp/actions'))->toBe([]);
+    expect($response->headers->get('WWW-Authenticate'))->toBe($challenge)
+        ->and($response->json('result.tools'))->toBe($status === 200 ? [] : null);
 })->with([
     'a guard the reader does not know' => [[
         'auth.guards.custom' => ['driver' => 'custom'],
         'agentic-actions.mcp.middleware' => ['auth:custom,api', 'throttle:agentic-actions-mcp'],
-    ]],
+    ], 200, null],
+    // The other model's person never connected the client, so the token reads as one without a connection.
     'a Passport guard on another user model' => [[
         'auth.providers.people' => ['driver' => 'eloquent', 'model' => PassportUser::class],
         'auth.guards.people' => ['driver' => 'passport', 'provider' => 'people'],
         'agentic-actions.mcp.middleware' => ['auth:sanctum,people,api', 'throttle:agentic-actions-mcp'],
-    ]],
+    ], 401, 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/actions", scope="actions:read"'],
 ]);
 
 it('finishes a run queued before a revoke in its own tenant only, and refuses a run queued before the person left', function () {
@@ -511,7 +639,7 @@ it('answers refusals, errors and challenges with nothing of the package\'s inter
 
     $bodies = [
         (string) $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme', method: 'plain')->assertStatus(400)->getContent(),
-        (string) $this->flow->authorize($this->alice, 'http://localhost/mcp/t/unknown')->assertForbidden()->assertSee('This app cannot be connected to this address.')->getContent(),
+        (string) $this->flow->authorize($this->alice, 'http://localhost/mcp/t/unknown')->assertForbidden()->assertSee('You cannot connect this address: it names nothing you are a member of.')->getContent(),
         (string) $this->flow->mcp('not-a-token', '/mcp/t/acme')->assertUnauthorized()->assertExactJson(['message' => 'Unauthenticated.'])->getContent(),
     ];
 

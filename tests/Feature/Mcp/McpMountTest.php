@@ -42,6 +42,28 @@ function mcpRoutesAt(string $uri): array
         ->all();
 }
 
+/**
+ * Compile the routes and load them back exactly as a route cache file does, from a scratch file.
+ */
+function mcpRoutesThroughTheCache(): void
+{
+    $path = sys_get_temp_dir().'/agentic-actions-mcp-routes-'.getmypid().'.php';
+
+    foreach (Route::getRoutes()->getRoutes() as $route) {
+        $route->prepareForSerialization();
+    }
+
+    File::put($path, '<?php app(\'router\')->setCompiledRoutes('.var_export(Route::getRoutes()->compile(), true).');');
+
+    try {
+        Route::setRoutes(new RouteCollection);
+
+        require $path;
+    } finally {
+        File::delete($path);
+    }
+}
+
 describe('the routes', function () {
     it('mounts each path with its name, the mark and mcp.middleware, after laravel/mcp\'s own', function () {
         $route = Route::getRoutes()->getByName(McpMount::ROUTE);
@@ -134,6 +156,9 @@ describe('what does not mount', function () {
         'a null tenant path' => [['agentic-actions.mcp.tenant_path' => null], null, 'agentic-actions.mcp.tenant_path is null'],
         'a tenant path without {team}' => [['agentic-actions.mcp.tenant_path' => 'mcp/t/{tenant}'], null, 'agentic-actions.mcp.tenant_path has no {team}'],
         'no tenant model' => [['agentic-actions.tenant.model' => null], null, null],
+        'an mcp.url with a path' => [['agentic-actions.mcp.url' => 'https://mcp.example.com/mcp'], 'agentic-actions.mcp.url is not an absolute http(s) origin', null],
+        'an mcp.url without a scheme' => [['agentic-actions.mcp.url' => 'mcp.example.com'], 'agentic-actions.mcp.url is not an absolute http(s) origin', null],
+        'a null path before an mcp.url that is not an origin' => [['agentic-actions.mcp.path' => null, 'agentic-actions.mcp.url' => 'mcp.example.com'], 'agentic-actions.mcp.path is null', null],
     ]);
 
     it('loads no registry at boot when no guard is configured, as in a fresh app without a token guard', function () {
@@ -228,23 +253,94 @@ describe('collisions', function () {
     });
 });
 
+describe('the base path on its own host', function () {
+    beforeEach(function () {
+        $this->onItsHost = ['agentic-actions.mcp.url' => 'https://mcp.example.com', 'agentic-actions.mcp.path' => 'mcp'];
+    });
+
+    it('answers the base path on the host of mcp.url only, and the tenant path on every host', function () {
+        $this->bootMcp($this->onItsHost);
+
+        $team = Team::factory()->create(['slug' => 'acme']);
+        $user = User::factory()->create();
+        $team->users()->attach($user);
+        $token = $user->createToken('t', ['actions:read'])->plainTextToken;
+
+        expect(Route::getRoutes()->getByName(McpMount::ROUTE)?->getDomain())->toBe('mcp.example.com')
+            ->and(Route::getRoutes()->getByName(McpMount::TENANT_ROUTE)?->getDomain())->toBeNull()
+            ->and($this->mcp('https://mcp.example.com/mcp', JsonRpc::legacy('tools/list'), $token)->json('result.tools.*.name'))->toBe(['mcp-read-posts']);
+
+        $this->mcp('http://localhost/mcp', JsonRpc::legacy('tools/list'), $token)->assertNotFound();
+        $this->get('http://localhost/mcp')->assertNotFound();
+
+        expect($this->mcp('http://localhost/mcp/t/acme', JsonRpc::legacy('tools/list'), $token)->json('result.tools.*.name'))->toBe(['mcp-team-read'])
+            ->and($this->mcp('https://mcp.example.com/mcp/t/acme', JsonRpc::legacy('tools/list'), $token)->json('result.tools.*.name'))->toBe(['mcp-team-read']);
+    });
+
+    it('answers on the host of mcp.url at any port, since a route\'s host never holds one', function () {
+        $this->bootMcp(['agentic-actions.mcp.url' => 'https://mcp.example.com:8443', 'agentic-actions.mcp.path' => 'mcp']);
+
+        expect(Route::getRoutes()->getByName(McpMount::ROUTE)?->getDomain())->toBe('mcp.example.com');
+
+        $this->mcp('https://mcp.example.com:8443/mcp', JsonRpc::legacy('tools/list'))->assertUnauthorized();
+    });
+
+    it('leaves the base path to an app route that answers on its host', function (Closure $app, string $method) {
+        $this->bootMcp($this->onItsHost, $app);
+
+        expect(Route::getRoutes()->getByName(McpMount::ROUTE))->toBeNull();
+
+        $this->call($method, 'https://mcp.example.com/mcp')->assertOk()->assertSee('the app');
+    })->with([
+        'a route on every host' => [fn () => Route::post('mcp', fn (): string => 'the app'), 'POST'],
+        'a GET page on every host' => [fn () => Route::get('mcp', fn (): string => 'the app'), 'GET'],
+        'a route bound to that host' => [fn () => Route::domain('mcp.example.com')->post('mcp', fn (): string => 'the app'), 'POST'],
+        'a route on a host pattern that takes it' => [fn () => Route::domain('{sub}.example.com')->post('mcp', fn (): string => 'the app'), 'POST'],
+    ]);
+
+    it('keeps the app\'s route bound to its own host answering there, beside the package\'s', function () {
+        $this->bootMcp($this->onItsHost, fn () => Route::domain('localhost')->post('mcp', fn (): string => 'the app'));
+
+        $this->post('http://localhost/mcp')->assertOk()->assertSee('the app');
+        $this->postJson('https://mcp.example.com/mcp', JsonRpc::legacy('tools/list'))->assertUnauthorized();
+    });
+
+    it('keeps a hostless mount off a URI any route holds, whatever its host', function () {
+        $this->bootMcp(appRoutes: fn () => Route::domain('other.example.com')->post('mcp/actions', fn (): string => 'the app'));
+
+        expect(Route::getRoutes()->getByName(McpMount::ROUTE))->toBeNull();
+    });
+
+    it('names the base path by the mcp.url origin while the request is on the app\'s host, and refuses its URI there', function () {
+        $this->bootMcp($this->onItsHost);
+
+        expect(url('/'))->toBe('http://localhost')
+            ->and(McpMount::path('https://mcp.example.com/mcp'))->toBe([McpMount::ROUTE, null])
+            ->and(McpMount::path('https://mcp.example.com/mcp?x=1'))->toBe([McpMount::ROUTE, null])
+            ->and(McpMount::path('https://mcp.example.com/mcp/t/acme'))->toBe([McpMount::TENANT_ROUTE, 'acme'])
+            ->and(McpMount::path('http://localhost/mcp/t/acme'))->toBe([McpMount::TENANT_ROUTE, 'acme'])
+            ->and(McpMount::path('http://localhost/mcp'))->toBeNull()
+            ->and(McpMount::path('http://mcp.example.com/mcp'))->toBeNull()
+            ->and(McpMount::path('https://mcp.example.com:8443/mcp'))->toBeNull()
+            ->and(McpMount::path('https://mcp.example.com.evil.test/mcp'))->toBeNull()
+            ->and(McpMount::path('https://mcp.example.com/mcp#f'))->toBeNull();
+    });
+
+    it('keeps the host binding and the app\'s unnamed route at the same URI through the cached route format', function () {
+        $this->bootMcp($this->onItsHost, fn () => Route::domain('localhost')->group(fn () => Route::redirect('mcp', '/home')));
+
+        mcpRoutesThroughTheCache();
+
+        expect(Route::getRoutes()->getByName(McpMount::ROUTE)?->getDomain())->toBe('mcp.example.com');
+
+        $this->post('http://localhost/mcp')->assertRedirect('/home');
+        $this->postJson('https://mcp.example.com/mcp', JsonRpc::legacy('tools/list'))->assertUnauthorized();
+    });
+});
+
 describe('the route cache', function () {
     it('keeps the mount, its names and its mark through the cached route format', function () {
-        $path = sys_get_temp_dir().'/agentic-actions-mcp-routes-'.getmypid().'.php';
-
-        foreach (Route::getRoutes()->getRoutes() as $route) {
-            $route->prepareForSerialization();
-        }
-
-        File::put($path, '<?php app(\'router\')->setCompiledRoutes('.var_export(Route::getRoutes()->compile(), true).');');
-
-        try {
-            Route::setRoutes(new RouteCollection);
-
-            require $path;
-        } finally {
-            File::delete($path);
-        }
+        mcpRoutesThroughTheCache();
 
         $route = Route::getRoutes()->getByName(McpMount::ROUTE);
 

@@ -36,8 +36,8 @@ it('connects a client to one team beside a Sanctum token, keeps it there through
     $token = $flow->accessToken();
 
     expect($flow->tools($token, '/mcp/t/acme'))->toBe(['import-posts', 'list-team-posts'])
-        ->and($flow->tools($token, '/mcp/t/other'))->toBe([])
-        ->and($flow->tools($token, '/mcp/actions'))->toBe([])
+        ->and($flow->refused($token, '/mcp/t/other'))->toBeTrue()
+        ->and($flow->refused($token, '/mcp/actions'))->toBeTrue()
         ->and($flow->tools($sanctum, '/mcp/t/other'))->toBe(['list-team-posts']);
 
     $flow->mcp($token, '/mcp/t/acme', 'tools/call', ['name' => 'import-posts', 'arguments' => ['titles' => ['From Claude']]])
@@ -49,7 +49,7 @@ it('connects a client to one team beside a Sanctum token, keeps it there through
     $flow->refresh('http://localhost/mcp/t/other')->assertOk();
 
     expect($flow->tools($flow->accessToken(), '/mcp/t/acme'))->toBe(['import-posts', 'list-team-posts'])
-        ->and($flow->tools($flow->accessToken(), '/mcp/t/other'))->toBe([]);
+        ->and($flow->refused($flow->accessToken(), '/mcp/t/other'))->toBeTrue();
 
     McpConnection::for($this->alice)->sole()->revoke();
 

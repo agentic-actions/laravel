@@ -2,16 +2,23 @@
 
 namespace AgenticActions\OAuth;
 
+use AgenticActions\Mcp\McpMount;
+use AgenticActions\Mcp\TenantArgument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Routing\Route;
+use Laravel\Passport\AccessToken;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
+use WeakMap;
 
 /**
  * One OAuth client a person connected to one of the package's MCP URLs: the base path, or one tenant's path, with the
- * scopes they approved there. A Passport token of that client and person counts only there, within those scopes.
+ * scopes they approved there. A Passport token of that client and person counts only there, within those scopes; a
+ * connection for one tenant counts on that tenant's path and, while the base path takes a tenant argument, on the base
+ * path, in that tenant alone.
  *
  * @api
  *
@@ -46,6 +53,14 @@ final class McpConnection extends Model
     protected $casts = ['scopes' => 'array'];
 
     /**
+     * Each Passport token's connection, or false for none, looked up once per token object: every request's token is a
+     * new object, so nothing outlives the request.
+     *
+     * @var WeakMap<AccessToken<mixed>, self|false>|null
+     */
+    private static ?WeakMap $tokens = null;
+
+    /**
      * Passport's connection, so the approval and revoke() change both packages' rows in one transaction.
      */
     public function getConnectionName(): ?string
@@ -63,6 +78,47 @@ final class McpConnection extends Model
     public static function for(Model $person): Builder
     {
         return self::query()->whereMorphedTo('user', $person)->latest();
+    }
+
+    /**
+     * The connection of a Passport token's client and person, or null: a token without a client has none.
+     *
+     * @internal
+     *
+     * @param  AccessToken<mixed>  $token
+     */
+    public static function of(AccessToken $token, Model $person): ?self
+    {
+        $client = $token->toArray()['oauth_client_id'] ?? null;
+
+        self::$tokens ??= new WeakMap;
+
+        return (self::$tokens[$token] ??= (is_string($client) && $client !== '' ? self::for($person)->where('client_id', $client)->first() : null) ?? false) ?: null;
+    }
+
+    /**
+     * Whether the connection counts on this package MCP route: one for every tenant on the base path; one for a tenant
+     * on that tenant's path, and on the base path while it takes a tenant argument.
+     *
+     * @internal
+     */
+    public function countsOn(Route $route): bool
+    {
+        if ($this->tenant_type === null) {
+            return $route->getName() === McpMount::ROUTE;
+        }
+
+        $model = config('agentic-actions.tenant.model');
+
+        if (! is_string($model) || ! is_subclass_of($model, Model::class) || $this->tenant_type !== (new $model)->getMorphClass()) {
+            return false;
+        }
+
+        return match ($route->getName()) {
+            McpMount::ROUTE => TenantArgument::name() !== null,
+            McpMount::TENANT_ROUTE => (string) McpMount::tenant($route->parameter((string) config('agentic-actions.tenant.parameter')))?->getKey() === (string) $this->tenant_id,
+            default => false,
+        };
     }
 
     /**

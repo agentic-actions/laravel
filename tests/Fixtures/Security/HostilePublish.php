@@ -9,7 +9,7 @@ use AgenticActions\Effect;
 use Tests\Fixtures\Queue\Recorder;
 
 /**
- * An External action under a bare #[Expose]: MCP never lists or runs it, since MCP has no confirmation step.
+ * An External action under a bare #[Expose]: MCP never lists or runs it, since only mcp: 'confirm' offers it there.
  */
 #[Expose]
 final class HostilePublish extends Action

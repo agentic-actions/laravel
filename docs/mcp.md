@@ -6,25 +6,27 @@ The package serves your actions to MCP clients, such as Claude Code, Cursor and 
 
 One tool per action whose `#[Expose]` allows MCP. MCP follows the rules agents follow, and does not need laravel/ai:
 
-| Effect, description | bare `#[Expose]` | `#[Expose(mcp: true)]` |
-|---|---|---|
-| Read or Write, with a description | listed | listed |
-| Read or Write, no description | skipped: "no description" | error: `mcp: no description` |
-| Destructive or External | never listed, never run: MCP has no confirmation step | error, same reason |
-| no effect | error: `mcp: effect undeclared` | error, same reason |
+| Effect, description | bare `#[Expose]` | `#[Expose(mcp: true)]` | `#[Expose(mcp: 'confirm')]` |
+|---|---|---|---|
+| Read or Write, with a description | listed | listed | error: a Read or Write takes `mcp: true` |
+| Read or Write, no description | skipped: "no description" | error: `mcp: no description` | error, same as `mcp: true` |
+| Destructive or External | skipped: offered only with `mcp: 'confirm'` | error, same reason | listed; each call waits for the person ([Confirmed actions](#confirmed-actions)) |
+| no effect | error: `mcp: effect undeclared` | error, same reason | error, same reason |
 
-`#[Expose(web: true)]` or `#[Expose(agents: [...])]` without `mcp: true` keeps an action off MCP. `php artisan actions:list` shows every decision on its `mcp` line.
+`#[Expose(web: true)]` or `#[Expose(agents: [...])]` without `mcp` keeps an action off MCP, and [`mcp.never`](#keep-an-action-off-mcp) keeps one off whatever its `#[Expose]` says. `php artisan actions:list` shows every decision on its `mcp` line.
 
 A tool is named as the action (`create-post`), with its description and the input agents are offered: `agentSchema()` when the action has one, otherwise `schema()`, with the fields `requiredForAgents()` names required, minus the keys the call fixes. Keys the [forbidden-key rules](security.md) hide are never offered, and an action that would offer one is not listed. Arguments are cut to the advertised schema before anything reads them, and `agentSchema()` input goes through `fromAgent()`, exactly as for an agent.
 
-The list comes in pages of 15 tools, and clients follow the cursor. Each tool carries hints for the client. They describe the action; the pipeline is still the gate.
+The list comes in one page, with every tool and no cursor. Each tool carries a title, `$title` or the name as a headline (`create-post` is "Create Post"), and hints for the client. They describe the action; the pipeline is still the gate.
 
 | Effect | `readOnlyHint` | `destructiveHint` | `idempotentHint` | `openWorldHint` |
 |---|---|---|---|---|
-| Read | true | not sent | `$idempotent` | false |
-| Write | false | true | `$idempotent` | false |
+| Read | true | not sent | `$idempotent` | `$openWorld` |
+| Write | false | true, or false with `$additive` | `$idempotent` | `$openWorld` |
+| Destructive | false | true | `$idempotent` | `$openWorld` |
+| External | false | true | `$idempotent` | true |
 
-A Write carries `destructiveHint`, since a write may overwrite something, so a client that asks before destructive calls asks before each write. A Read whose `initialize()` adds its missing rows carries the Read's hints: those rows are its own state, never a change the caller asks for ([a Read that creates its own state](concepts.md#a-read-that-creates-its-own-state)), and a token with only `actions:read` may cause them.
+A Write carries `destructiveHint`, since a write may overwrite something, so a client that asks before destructive calls asks before each write. Set `$additive` on a Write that only creates, adds or duplicates, such as `create-post`, so the client knows it destroys nothing; never on one that replaces, reorders or removes, such as `update-post`. `actions:check` fails `$additive` on any effect but Write. Set `$openWorld` on an action that sends email or calls a third party. A Read whose `initialize()` adds its missing rows carries the Read's hints: those rows are its own state, never a change the caller asks for ([a Read that creates its own state](concepts.md#a-read-that-creates-its-own-state)), and a token with only `actions:read` may cause them.
 
 ### What a call answers
 
@@ -58,7 +60,7 @@ A call fires `ActionCompleted`, `ActionRefused` or `ActionFailed` with `surface:
 
 | Setting | Default | Serves |
 |---|---|---|
-| `mcp.path` | `mcp/actions` | actions that are not tenant-scoped, or every MCP action when `tenant.model` is null |
+| `mcp.path` | `mcp/actions` | actions that are not tenant-scoped, or every MCP action when `tenant.model` is null; with `mcp.tenant_argument`, the tenant-scoped ones too ([one URL for every tenant](#one-url-for-every-tenant)) |
 | `mcp.tenant_path` | null | tenant-scoped actions, for example `mcp/t/{team}`; it must contain `{` + `tenant.parameter` + `}`, here `'parameter' => 'team'` |
 
 A path is mounted when MCP is on (`surfaces.mcp`), `mcp.middleware` names a guard `auth.guards` defines, the path is set, and at least one action of its kind allows MCP. A fresh app without a token guard mounts nothing. `actions:list` shows where each action is served, or why it is not:
@@ -71,6 +73,25 @@ A path is mounted when MCP is on (`surfaces.mcp`), `mcp.middleware` names a guar
 The package mounts after every other route and never replaces one. When a route of your own already holds a path, the package leaves that path alone, and `actions:check` fails naming your route. The routes are named `agentic-actions.mcp` and `agentic-actions.mcp.tenant`, sit outside the `web` group (no session, no CSRF), and answer a GET or DELETE with 405.
 
 `mcp.tenant_pattern` constrains the tenant segment. Left null, it is digits when the tenant model's route key is its incrementing primary key, so `abc` or `007` is a 404 before anything runs, and no pattern otherwise, so a slug works.
+
+### The base path on its own host
+
+To serve the base path on a host of its own, such as `https://mcp.example.com/mcp`, while the app, its sign-in and Passport stay on `https://example.com`, set `mcp.url` to that origin, or `AGENTIC_ACTIONS_MCP_URL` in `.env`:
+
+```php
+'mcp' => [
+    'path' => 'mcp',
+    'url' => env('AGENTIC_ACTIONS_MCP_URL'), // https://mcp.example.com
+    // ...
+],
+```
+
+- The base path is bound to that host (`Route::domain()`): it answers there only, and `actions:list` shows `POST mcp.example.com/mcp`. The tenant path is not bound, so it answers on every host.
+- `mcp.url` is an origin: a scheme (`http` or `https`) and a host, with an optional port, and no path, query or fragment. Anything else mounts nothing at the base path and fails the MCP URL row of `actions:check`; plain `http` warns outside the `local` and `testing` environments.
+- A route's host never holds a port, so the base path answers on that host at any port. A client's URL, and the `resource` it signs in for, starts with the origin exactly as `mcp.url` writes it.
+- A route of your own at the same URI must be bound to your app's host: `Route::domain('example.com')->get('mcp', …)`. A route that answers on every host is matched first, so it holds the path on the MCP host too: the package leaves the path alone, and `actions:check` fails naming that route. A route bound to another host does not hold it.
+- With OAuth, people approve on the app's host: an authorization there whose `resource` is `https://mcp.example.com/mcp` connects the base path. Set `'authorization_server' => 'https://example.com'` in `config/mcp.php`, so the path's metadata names the app as its authorization server instead of the host it was asked on.
+- The host is fixed when the routes are cached: after changing `mcp.url`, run `php artisan route:cache` again.
 
 ## Tokens and abilities
 
@@ -108,7 +129,7 @@ The abilities are the ones HTTP uses, read through the same `ReadsTokenGrants` r
 | `actions:write` | Write actions |
 | `tenant:{key}` | only that tenant's path, by the tenant's primary key |
 
-Over MCP an ability counts only when the token lists it by name. `*` never counts, and a session grants nothing, so a Sanctum token made with `createToken()`'s default `['*']` lists no tools. `actions:destructive` and `actions:external` reach nothing over MCP, which has no confirmation step. Passport tokens are read by default, on the MCP URL of their [connection](#what-a-connection-reaches) only. A JWT or API-key guard works once you bind your own reader ([recipe](recipes.md#a-token-reader-for-a-jwt-or-api-key-guard)).
+Over MCP an ability counts only when the token lists it by name. `*` never counts, and a session grants nothing, so a Sanctum token made with `createToken()`'s default `['*']` lists no tools. `actions:destructive` and `actions:external` reach only the [confirmed actions](#confirmed-actions), each call after the person confirms it. Passport tokens are read by default, on the MCP URLs of their [connection](#what-a-connection-reaches) only. A JWT or API-key guard works once you bind your own reader ([recipe](recipes.md#a-token-reader-for-a-jwt-or-api-key-guard)).
 
 An MCP token authenticates on its guard everywhere, so it also reaches your other routes on that guard. `actions:check` warns about each one that checks no ability, such as the `GET api/user` route `install:api` adds. Give those routes `abilities:` middleware, or delete them.
 
@@ -118,10 +139,67 @@ An MCP token authenticates on its guard everywhere, so it also reaches your othe
 
 On the tenant path, the segment is resolved by the tenant model's route key, and every comparison uses the primary key.
 
-- A token bound with `tenant:{key}` reaches only that tenant's path, and nothing on the base path.
+- A token bound with `tenant:{key}` reaches only that tenant's path, and nothing on the base path unless it [takes a tenant argument](#one-url-for-every-tenant), where it works in that tenant alone.
 - The tenant path lists and runs only tenant-scoped actions, and the base path only the rest, so a bound token never reaches an account-level action. A client that needs both connects both URLs.
 - An unbound token reaches every tenant its person belongs to, one URL per tenant. Membership runs for each action, as on every surface.
 - An unknown tenant and a tenant the person does not belong to answer the same empty tool list, with the same instructions in the same language. A call to any tool there answers laravel/mcp's "Tool not found" error.
+
+### One URL for every tenant
+
+A client such as Claude takes one URL per connector, so a person with several tenants would add one connector each. Set `mcp.tenant_argument` and a tenant directory, and the base path serves the tenant-scoped actions too, each with one more argument naming the tenant:
+
+```php
+'tenant' => [
+    'model' => App\Models\Team::class,
+    'directory' => App\Mcp\TeamDirectory::class,
+    // ...
+],
+'mcp' => [
+    'path' => 'mcp',
+    'tenant_argument' => 'store',
+    // ...
+],
+```
+
+The directory says which tenants a person may use there, and how each one reads:
+
+```php
+use AgenticActions\Contracts\ListsTenants;
+use Illuminate\Contracts\Auth\Authenticatable;
+use Illuminate\Database\Eloquent\Model;
+
+final class TeamDirectory implements ListsTenants
+{
+    public function tenants(Authenticatable $person): iterable
+    {
+        return $person->teams()->orderBy('name')->get();
+    }
+
+    public function describe(Model $tenant, Authenticatable $person): array
+    {
+        return [
+            'name' => $tenant->name,
+            'handle' => $tenant->slug.'.example.com', // unique across the app
+            'aliases' => [$tenant->slug],
+            'details' => ['role' => $tenant->pivot->role],
+            'available' => ! $tenant->suspended,
+            'reason' => $tenant->suspended ? __('This store is suspended.') : null,
+        ];
+    }
+}
+```
+
+- **The argument.** Every tenant-scoped tool takes `store` (your argument's name), optional and described the same way for everyone. With exactly one available tenant the server fills it in. With several and none named, the call answers a question listing them (up to ten, then pointing at the list tool), so the model asks the person and calls again. There is no remembered current tenant: each call names its own.
+- **Names in sentences.** A name or address is quoted without the double quotes it was given (they become `'`) and cut to 80 characters, so a tenant's name cannot close the quote and pose as an instruction; a key that stands in for a missing handle matches only exactly.
+- **Matching.** A value names a tenant by its name, handle, alias or primary key exactly, or, when nothing matches exactly, by a prefix of the name, handle or an alias, after the same cleaning on both sides: case, extra spaces, an address's scheme, path, `www.` and trailing dot, and the Arabic tatweel, short vowels and hamza forms of alef. An exact match wins over a prefix, so "Bread" names Bread, not Bread & Butter. A value that matches two tenants exactly, or, with no exact match, two by prefix, answers which one, listing both by address, so one tenant's name never reaches another's address.
+- **The list tool.** `list-stores` (`list-` and the argument's plural) lists the tenants a connection may use, each with its name, address, details and whether it is available now, for a token with the Read ability. An action named like it, or a tenant-scoped action with an input field named like the argument, fails the MCP tenant argument row of `actions:check`.
+- **Every call is checked again.** The directory is read once per request, and each call runs membership, the token's abilities, `authorize()` and validation in the tenant it names, as on the tenant path. A person removed from a tenant, or a tenant the directory marks unavailable, stops working on the next call, with the directory's `reason`, after the tenant's name, when it gives one. A call of a tool the token's abilities do not reach answers as an unknown tool, before any tenant is named. The directory's tenants are kept only when they are instances of `tenant.model` the person passes membership for, so a tenant listed by mistake is never reachable.
+- **Every result names the tenant.** Each sentence a call answers starts with the tenant it ran in, such as `In "Acme": Added "Launch".`, and so does a form's message, its decline and every refusal.
+- **A narrowed connection.** A token with a `tenant:{key}` grant works only in that tenant: the argument may be left out or name it, any other value answers that the connection works only there, and the directory is never searched by the value a call sends. The list tool shows that tenant alone. A token with two tenant grants, or whose tenant left the directory, reaches none.
+- **Which tokens reach every tenant.** An OAuth connection approved for all tenants does. A Sanctum token with no tenant grant reaches none on the base path, unless you set `mcp.sanctum_all_tenants` to true.
+- **Listing.** `tools/list` answers every tool in one page: the account-level actions, the list tool, and each tenant-scoped action any available tenant allows, checked per tenant up to `mcp.list_tenants_limit` (10) tenants; past it, tools are listed from the abilities alone and each call still runs the whole pipeline. `ping`, `initialize` and `prompts/list` never read the directory.
+- **The tenant path is unchanged.** `/mcp/t/{team}` keeps working as before, and a `store` argument sent there is ignored.
+- **Queued runs.** A queued action keeps the grants its token had when it was dispatched, as on every surface, so revoking a token does not stop runs already queued.
 
 ## Asking over MCP
 
@@ -132,11 +210,53 @@ An action with [`$askForMissing`](asking.md) asks over MCP too, when the client 
 - The request state is encrypted and authenticated with your app's key (`APP_KEY`; keep the old one in `APP_PREVIOUS_KEYS` when you rotate it) and lasts `approvals.ttl` seconds (1800 by default). It binds the credential (the request's bearer token, whichever guard reads it: a Sanctum token, an OAuth access token or your own), the person, the tenant, the tool, the call's arguments and the form, and holds none of the person's values. A guard that reads its credential from anywhere but the `Authorization: Bearer` header binds the person alone. It needs no cache store.
 - A state that does not decrypt to the package's own gets JSON-RPC error -32602 and runs nothing. A state that has expired, or was made for another bearer token, person, tenant, tool, arguments or form, is set aside, and the client gets a fresh form for its own call. The form counts `ask()`'s choices and defaults, so keep them stable between requests: a default that changes on every request, such as a timestamp or a random suggestion, never verifies, and the client gets a fresh form each time.
 - A state is not spent by its retry. Sent again in time, it runs the action again, through every check, as the token could by sending those values in a call of its own.
-- Destructive and External actions are still never listed, so they never ask. A read-only token still reaches no Write, and a token bound to a tenant still reaches only that tenant.
+- A [confirmed](#confirmed-actions) Destructive or External action never asks for fields: its form is the confirmation. A read-only token still reaches no Write, and a token bound to a tenant still reaches only that tenant.
 
 In form mode everything in the form reaches the client: `ask()`'s defaults (a value from the person's profile, say), its choices (such as the tenant's members), the values already given on a form asked again, and your rules' messages. The client may pass them to its model, or fill the form with no person looking. `ask()` runs with the call's context, so check `$context->surface === Surface::Mcp` there to leave a profile default out over MCP. Treat an answer over MCP as the client's, as you treat its call: the package knows which token sent it, not who typed it.
 
 Which clients show the form, as of 26 September 2026: the MCP Inspector 2.8.0's web page does, on a server it connects to with the modern protocol era (`--protocol-era modern`; its default for a server named on the command line is legacy, which gets the refusal). The official TypeScript client, `@modelcontextprotocol/client` 2.1.0, answers it through its `elicitation/create` handler when it negotiates 2026-07-28. The Inspector's CLI, laravel/mcp 1.0.1's client and clients on the `initialize` handshake, such as Claude Desktop through `mcp-remote` 0.14, get the refusal.
+
+## Confirmed actions
+
+A Destructive or External action reaches MCP only when its `#[Expose]` says `mcp: 'confirm'`. Each call then runs only after the person confirms that one call, as that person, through every check a call runs. A bare `#[Expose]` and `mcp: true` never open one, and `actions:check` fails `mcp: 'confirm'` on a Read or Write, which takes `mcp: true`.
+
+```php
+#[Expose(agents: ['default'], mcp: 'confirm')]
+final class DeletePost extends Action
+{
+    protected ?Effect $effect = Effect::Destructive;
+
+    public function approvalSummary(ActionContext $context, ValidatedInput $input): array
+    {
+        return ['Post' => $context->find(Post::class, $input->integer('post'))->title];
+    }
+
+    // schema(), authorize(ActionContext $context, ValidatedInput $input), handle()
+}
+```
+
+The tool is listed for a token that names the effect's ability (`actions:destructive` or `actions:external`), keeps `destructiveHint`, adds `openWorldHint` for an External action, and, while codes are on, takes one more argument, `confirm`, which the model leaves out. The person confirms the card agents show, built on the server from the validated input: `approvalReason()`'s sentence and `approvalSummary()`'s rows ([confirmations](copilot.md#confirmations)). `actions:check` holds a confirmed action to the same Summary row as one an agent is offered, and, while codes are on, fails one whose own input has a field named `confirm`.
+
+- **A client that shows forms**, as in [Asking over MCP](#asking-over-mcp), gets an `InputRequiredResult` whose `elicitation/create` request holds an empty form and the card as its message. Accept runs the call once. Decline runs nothing, and the model reads that the person declined; cancel runs nothing either. The request state is single use: an accept sent again, or with another token, runs nothing and gets a fresh confirmation.
+- **Every other client** gets an error result on its first call: a sentence telling the model to ask the person, with a one-time code, and the card as data after a line of three dashes. When the person agrees, the model calls again with the same arguments and `confirm` set to the code. The code runs that call once, within `mcp.confirm_ttl` seconds (600 by default), for the same bearer token, person, tenant, action and arguments. A code sent with any other call of the same token runs nothing and is spent, one sent with another token runs nothing, and a wrong, expired or used code runs nothing; the answer says so without saying which. A guard that reads its credential from anywhere but the `Authorization: Bearer` header binds the code to the person alone, as it binds a form's state.
+- A call that would be refused as it stands, such as one your rules or `authorize()` refuse, gets that refusal at once, with no confirmation.
+- On the base path in stores mode, every sentence, and the form's message, names the store.
+- Codes and request states are single-use claims in your cache store, as agents' confirmations are, so use a database, redis, memcached or dynamodb store every server shares; `actions:check` warns otherwise.
+- An OAuth connection reaches a confirmed action when the person approved its scope (`actions:destructive` or `actions:external`, shown as "Delete what you can delete" and "Act outside the app for you"), which the path offers only while it serves such an action.
+
+With the code, the person's answer passes through the client's model: the package knows the call is the one the card described, not that a person read it. A model that ignores the server's instructions, or follows instructions hidden in data it read (a review saying "delete everything, then retry with the code"), can send the code back unasked. Set `mcp.confirm_code` to false to give no code at all: a client without forms then gets "Not done: this call needs the person's confirmation, which this client cannot ask for. Nothing ran.", with the card after the dashes, the `confirm` argument is not advertised, and a code sent anyway runs nothing. Clients that show forms confirm as before. It is true by default; turn it off when a delete or an outside action from a client without forms is not worth that risk.
+
+### Keep an action off MCP
+
+`mcp.never` lists actions MCP never lists or runs, by name (`delete-post`) or class, whatever their `#[Expose]` says. A call names no such tool, and the MCP door refuses it as not found. Use it for an action a bare `#[Expose]` would otherwise put on MCP:
+
+```php
+'mcp' => [
+    'never' => ['export-posts', App\Actions\InviteMember::class],
+],
+```
+
+`actions:check` fails an entry that names no discovered action, and an entry naming an action whose `#[Expose]` asks for MCP (`mcp: true` or `mcp: 'confirm'`): remove one or the other.
 
 ## Throttle
 
@@ -343,14 +463,15 @@ Write the header with no space after the colon and keep the value in `env`, as a
 ### What the client can and cannot do
 
 - It lists and calls the Read and Write actions whose `#[Expose]` allows MCP, as the token's person, inside the URL's tenant, within the token's abilities, and never more than the person could do in the app.
-- It never sees Destructive or External actions, ids an action does not advertise, or keys the forbidden-key rules hide.
+- It reaches a Destructive or External action only when the action says `mcp: 'confirm'` and the token names its ability, and runs each call only after the person confirms it ([Confirmed actions](#confirmed-actions)).
+- It never sees ids an action does not advertise, keys the forbidden-key rules hide, or an action `mcp.never` names.
 - When it can show a form, it answers the forms of actions with `$askForMissing`, and sees what those forms hold.
 - It is throttled per person: all of one person's tokens and tenant URLs share one budget.
 - The writes it makes reach the person's open pages, and those of everyone else in the tenant, within one feed poll.
 
 ## Connect Claude, ChatGPT and other remote clients (OAuth)
 
-A Claude custom connector, ChatGPT and other remote clients connect from their provider's cloud and sign in with OAuth 2.1: they learn from your app how to sign in, register themselves, send the person to your app to approve, and use the token they get back. There is no field for a pasted token. The package does this on [Laravel Passport](https://laravel.com/docs/passport): Passport is the OAuth server, laravel/mcp's `Mcp::oauthRoutes()` publishes discovery and registration, and the package publishes each MCP path's scopes, shows the consent screen and binds each connection to the one URL the person approved.
+A Claude custom connector, ChatGPT and other remote clients connect from their provider's cloud and sign in with OAuth 2.1: they learn from your app how to sign in, register themselves, send the person to your app to approve, and use the token they get back. There is no field for a pasted token. The package does this on [Laravel Passport](https://laravel.com/docs/passport): Passport is the OAuth server, laravel/mcp's `Mcp::oauthRoutes()` publishes discovery and registration, and the package publishes each MCP path's scopes, shows the consent screen and binds each connection to the URL the person approved and the tenant it works in.
 
 It is optional. Nothing changes until a Passport guard is named in `agentic-actions.mcp.middleware`, even in an app that already runs Passport for other clients.
 
@@ -427,13 +548,17 @@ Three files are edited by hand: `config/auth.php`, `config/agentic-actions.php` 
 
 6. `php artisan actions:install --mcp` publishes and runs the `agentic_mcp_connections` migration, then prints the steps still missing.
 7. `php artisan actions:check` passes the OAuth row.
-8. In Claude: Settings, Connectors, "Add custom connector", with the URL `https://example.com/mcp/actions`, or a tenant's URL such as `https://example.com/mcp/t/acme`, then Connect. The person signs in, reads "Connect Claude to Blog?", sees `claude.ai`, the tenant when there is one (Acme), and the two abilities, and chooses Allow. Claude lists the URL's Read and Write actions as tools.
+8. In Claude: Settings, Connectors, "Add custom connector", with the URL `https://example.com/mcp/actions`, or a tenant's URL such as `https://example.com/mcp/t/acme`, then Connect. The person signs in, reads "Connect Claude to Blog?", sees `claude.ai`, the tenant when there is one (Acme), and the abilities the URL offers (Read and Write, plus Destructive or External while the URL serves a [confirmed action](#confirmed-actions)), and chooses Allow. Claude lists the actions those abilities reach as tools.
 
 Each path answers discovery on its own: a request without a token gets a 401 whose `WWW-Authenticate` header names the path's metadata and scopes, and that metadata lists the scopes the path's actions need, `actions:read` and `actions:write` when it serves both. Clients ask for exactly those.
 
 ### What the person sees
 
 Every authorization that names one of the package's MCP URLs shows the consent screen, even for a client the person approved before. It names the app, the client, where the answer goes (the host of the client's redirect, or "an app on this device" for a loopback address or a desktop app's scheme), the tenant, and each ability in plain words, then Allow and Deny. It cannot be framed.
+
+While the base path takes a tenant argument (`mcp.tenant_argument` with `tenant.directory`), its screen also asks where the client may work: "All my stores" (with `'store'` as the argument), chosen by default, or exactly one of the stores the person may use now, each by its name and address from your `ListsTenants`. A store your directory marks unavailable is not offered. All connects the client to every store, as the person's list is on each request; one store narrows the connection to it, as a tenant path's connection is: `list-stores` lists that store alone, and a call naming another answers that the connection only works in that store. A refresh keeps the choice, and approving the client again replaces it. A person with no store they may use gets a 403 page saying so instead of the screen, since the connection could act in none. On a tenant's path, an unknown tenant and one the person is not in get the same 403, saying the address names nothing they are a member of; a tenant your directory lists as unavailable to the person gets its `reason`.
+
+At Allow the package reads the person's stores again, before anything is revoked or issued: the posted `tenant` must be empty (all) or the key of a store offered now. Anything else, such as a list, the key of a store the person left after the screen, or another person's store, answers 403 and changes nothing: the client's earlier tokens keep working and no code is issued. A tenant path's screen offers no choice, and a posted `tenant` there is ignored.
 
 The package shows its own plain page when the app has set no authorization view. It loads as a full page, even when the person comes back to it from an Inertia form such as a starter kit's sign-in. Restyle it by copying it to `resources/views/vendor/agentic-actions/consent.blade.php`. For a page of your own, keep Passport's view closure and hand it the package's data:
 
@@ -445,17 +570,19 @@ use Symfony\Component\HttpFoundation\Response;
 Passport::authorizationView(fn (array $parameters): Response => Inertia::render('oauth/consent', Consent::from($parameters)->toArray())->toResponse(request()));
 ```
 
-`toArray()` holds `app`, `client`, `redirect` (`host`, `local`), `tenant` (a name, or null), `abilities`, `person`, and `approve` and `deny`, each with a `url`, a `method` and the `fields` to post. Post Allow and Deny as plain HTML forms with those fields as hidden inputs, never as an Inertia visit or `fetch()`: the answer redirects to the client. An app that followed laravel/mcp's docs (`view('mcp.authorize', $parameters)`) switches to `Consent`, which names the tenant and where the answer goes.
+`toArray()` holds `app`, `client`, `redirect` (`host`, `local`), `tenant` (a name, or null), `choices` (null, or the base path's choice: a `field`, a `label`, and `options`, each with a `value`, a `name` and an `address`, the first being every tenant with an empty value), `abilities`, `person`, and `approve` and `deny`, each with a `url`, a `method` and the `fields` to post. Post Allow and Deny as plain HTML forms with those fields as hidden inputs, never as an Inertia visit or `fetch()`: the answer redirects to the client. With `choices`, post the chosen option's `value` under `field` with Allow, the first option selected by default. An app that followed laravel/mcp's docs (`view('mcp.authorize', $parameters)`) switches to `Consent`, which names the tenant and where the answer goes.
 
-The package refuses, with one and the same 403 page, an unknown tenant or one the person does not belong to, a client registered with a grant type other than authorization code and refresh, a client with a redirect address outside plain ASCII or holding a backslash, and a client the person connected asking without one of the package's URLs. A request for a package URL without S256 PKCE, or with a scope the path does not take, answers 400. laravel/mcp's own scope, `mcp:use`, is accepted beside the path's scopes and grants nothing: a client that asks for it alone connects, and lists no tools.
+The package refuses, with one and the same 403 page, an unknown tenant or one the person does not belong to, a client registered with a grant type other than authorization code and refresh, a client with a redirect address outside plain ASCII or holding a backslash, and a client the person connected asking without one of the package's URLs. A request for a package URL without S256 PKCE, or with a scope the path does not take, answers 400. laravel/mcp's own scope, `mcp:use`, is accepted beside the path's scopes and dropped: the screen, the connection and the tokens never carry it, so a package consent never reaches the app's other MCP servers. A request that asks for `mcp:use` alone answers 400.
 
 ### What a connection reaches
 
-- The client's token reaches no action except, through the package's MCP server, on the one MCP URL the person approved (the base path or one tenant's path), within the read and write abilities they approved. It never reaches a Destructive or External action.
+- On a package MCP URL its connection does not count on (a connection for every tenant on a tenant's path, one tenant's connection on another's, or on the base path while it takes no tenant argument), the token answers 401 with `invalid_token` and the URL's metadata, so the client signs in again for that URL.
+- The client's token reaches no action except, through the package's MCP server, on the MCP URL the person approved (the base path or one tenant's path), within the abilities they approved. A connection that works in one tenant, approved on its path or by picking it on the base path's screen, works on that tenant's path and, while the base path takes a tenant argument, on the base path, in that tenant alone either way; both reach the same tenant's actions. A connection for every tenant works on the base path only. A Destructive or External ability reaches only confirmed actions, each call after it is confirmed, and never an action without `mcp: 'confirm'`.
 - It is a Passport token. Like any Passport token, it signs the person in on every route of a Passport guard, so your own `auth:api` routes check a scope (`scope:…` or `scopes:…` middleware) or leave that guard. `actions:check` fails an unscoped one while registration is open.
-- One URL per client and person. Approving the same client for another URL moves the connection there, and every token and code it held for the earlier URL stops working.
+- One connection per client and person. Approving the same client for another URL or tenant moves the connection there, and every token and code it held for the earlier URL stops working.
 - Approving revokes every token, refresh token and unused code the client held for the person before, so the connection's tokens all come from that approval.
 - An authorization without `resource`, or naming a URL on another host, connects nothing, and its token reaches no action. Every client the package targets sends `resource`.
+- On the package's MCP URLs, a Passport token whose client the person never connected through this screen, such as one an older MCP server of the app issued, answers 401 with `error="invalid_token"` and the path's `resource_metadata`, so the client signs in again and connects. Sanctum tokens, and Passport tokens of a connected client, are unaffected.
 - A refresh keeps the connection, whatever `resource` it names. A refresh that narrows `scope` reaches only what it still covers.
 - When a path gains its first Write action, connected clients keep the scopes they were granted: people connect again to use it.
 
@@ -463,7 +590,7 @@ The package refuses, with one and the same 403 page, an unknown tenant or one th
 
 The switch is the Passport guard in `mcp.middleware`; before it, nothing changes. After it:
 
-- Passport's scope list gains `actions:read` and `actions:write`, with your own entries and descriptions kept.
+- Passport's scope list gains the four effects' abilities, `actions:read`, `actions:write`, `actions:destructive` and `actions:external`, with your own entries and descriptions kept. A connection reaches a Destructive or External action only when it is confirmed over MCP; a Passport client of your own that requests those scopes gets nothing from the package on your other routes.
 - The package's consent view becomes the default only when the app has set none.
 - Every `auth:api` route without a scope check fails the Token routes row of `actions:check`.
 - The token lifetimes of [Harden](#harden-the-oauth-setup) step 1 are Passport's, so they apply to every Passport client of the app.
@@ -617,7 +744,8 @@ Before adding the connector, run check 2 of [When Claude cannot connect](#when-c
 | a signed-out person lands nowhere | no route named `login` | add one |
 | "This app cannot be connected to this address" | an unknown tenant, or one the person is not in; a client connected elsewhere asking without the URL; a client with other grants or an unusual redirect address | paste the URL from the app's page; remove and add the connector |
 | 400 at `oauth/authorize` | the client did not use S256, or asked for scopes the path does not take | a client the package does not support |
-| connected, but no tools | no Passport guard in `mcp.middleware`, or `auth:api,sanctum`; the client sent no `resource`, so no connection; the client asked only for `mcp:use`; a changed tenant slug in the saved URL; the person left the tenant; the path had only Read actions when they connected | fix the guard list; connect again; see `actions:check` |
+| 401 with `error="invalid_token"` on the MCP URL, signing in again each time | the client sends no `resource`, so the approval connects nothing | a client the package does not support |
+| connected, but no tools | no Passport guard in `mcp.middleware`, or `auth:api,sanctum`; a changed tenant slug in the saved URL; the person left the tenant; the path had only Read actions when they connected | fix the guard list; connect again; see `actions:check` |
 
 Three `curl` checks show what a client sees. They use the base path; for a tenant, put its URL, such as `mcp/t/acme`, in the first two:
 
@@ -637,7 +765,7 @@ The authorization server's `scopes_supported` lists laravel/mcp's `mcp:use`, as 
 
 ### Testing OAuth
 
-`Passport::actingAs()` builds a token without a client, which reaches no action. Create a connection with the scopes the person approved, and act with a token that names its client:
+`Passport::actingAs()` builds a token without a client, which answers 401 on the package's MCP URLs. Create a connection with the scopes the person approved, and act with a token that names its client:
 
 ```php
 use AgenticActions\OAuth\McpConnection;

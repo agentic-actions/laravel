@@ -2,6 +2,7 @@
 
 use AgenticActions\OAuth\McpConnection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Route;
 use Laravel\Passport\Passport;
 use Tests\Fixtures\Mcp\JsonRpc;
 use Tests\Fixtures\OAuth\Flow;
@@ -55,32 +56,71 @@ it('records the client, the person and the tenant on approval, and nothing while
         ->tenant_id->toBe($this->acme->id);
 });
 
-it('lists nothing with Acme\'s token on another team of the person, as for an unknown team, or on the base path', function () {
+it('refuses Acme\'s token with invalid_token on another team of the person, an unknown team and the base path', function () {
     $token = $this->flow->connect($this->alice, 'http://localhost/mcp/t/acme');
 
-    expect($this->flow->tools($token, '/mcp/t/other'))->toBe([])
-        ->and($this->flow->tools($token, '/mcp/t/unknown'))->toBe([])
-        ->and($this->flow->tools($token, '/mcp/actions'))->toBe([])
+    expect($this->flow->refused($token, '/mcp/t/other'))->toBeTrue()
+        ->and($this->flow->refused($token, '/mcp/t/unknown'))->toBeTrue()
+        ->and($this->flow->refused($token, '/mcp/actions'))->toBeTrue()
         ->and($this->flow->tools($token, '/mcp/t/acme'))->toBe(['create-team-post', 'list-team-posts']);
 });
 
-it('lists the base tools with a base-path connection, and nothing on a tenant path', function () {
+it('lists the base tools with a base-path connection, and refuses it with invalid_token on a tenant path', function () {
     $token = $this->flow->connect($this->alice, 'http://localhost/mcp/actions', 'actions:read');
 
     expect(McpConnection::for($this->alice)->sole()->tenant_id)->toBeNull()
         ->and($this->flow->tools($token, '/mcp/actions'))->toBe(['list-my-posts'])
-        ->and($this->flow->tools($token, '/mcp/t/acme'))->toBe([]);
+        ->and($this->flow->refused($token, '/mcp/t/acme'))->toBeTrue();
 });
 
-it('records nothing without a resource, shows no tenant, and its token lists nothing', function () {
+it('records a base-path connection approved on the app\'s host for the base path on its own host', function () {
+    $this->useOAuth(Flow::teams(['agentic-actions.mcp.url' => 'https://mcp.example.com', 'agentic-actions.mcp.path' => 'mcp']));
+    $alice = User::factory()->create();
+    $flow = new Flow($this);
+
+    $token = $flow->connect($alice, 'https://mcp.example.com/mcp', 'actions:read');
+
+    expect(McpConnection::for($alice)->sole())
+        ->client_id->toBe($flow->client)
+        ->tenant_id->toBeNull()
+        ->and($flow->tools($token, 'https://mcp.example.com/mcp'))->toBe(['list-my-posts']);
+});
+
+it('records nothing without a resource, shows no tenant, and answers its token with invalid_token on both paths', function () {
     $this->flow->register();
     $this->flow->authorize($this->alice, null)->assertOk()->assertDontSee('Only in');
     $this->flow->approve()->assertRedirect();
     $this->flow->token()->assertOk();
 
-    expect(McpConnection::query()->count())->toBe(0)
-        ->and($this->flow->tools($this->flow->accessToken(), '/mcp/t/acme'))->toBe([])
-        ->and($this->flow->tools($this->flow->accessToken(), '/mcp/actions'))->toBe([]);
+    expect(McpConnection::query()->count())->toBe(0);
+
+    $this->flow->mcp($this->flow->accessToken(), '/mcp/t/acme')
+        ->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/t/acme", scope="actions:read actions:write"');
+    $this->flow->mcp($this->flow->accessToken(), '/mcp/actions')
+        ->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/actions", scope="actions:read"');
+});
+
+it('answers a token without a connection with invalid_token on routes loaded from the route cache', function () {
+    $this->flow->register();
+    $this->flow->authorize($this->alice, null)->assertOk();
+    $this->flow->approve()->assertRedirect();
+    $this->flow->token()->assertOk();
+    $connected = (new Flow($this))->connect($this->alice, 'http://localhost/mcp/t/acme');
+
+    foreach (Route::getRoutes()->getRoutes() as $route) {
+        $route->prepareForSerialization();
+    }
+
+    app('router')->setCompiledRoutes(Route::getRoutes()->compile());
+    app()->instance('routes.cached', true);
+
+    $this->flow->mcp($this->flow->accessToken(), '/mcp/t/acme')
+        ->assertUnauthorized()
+        ->assertHeader('WWW-Authenticate', 'Bearer realm="mcp", error="invalid_token", resource_metadata="http://localhost/.well-known/oauth-protected-resource/mcp/t/acme", scope="actions:read actions:write"');
+
+    expect($this->flow->tools($connected, '/mcp/t/acme'))->toBe(['create-team-post', 'list-team-posts']);
 });
 
 it('revokes a token issued before the connection, and its refresh token, when the person approves', function () {
@@ -128,7 +168,7 @@ it('moves the connection when the person approves the client for another URL', f
 
     expect(McpConnection::for($this->alice)->sole()->tenant_id)->toBe($this->other->id)
         ->and($this->flow->tools($this->flow->accessToken(), '/mcp/t/other'))->toBe(['create-team-post', 'list-team-posts'])
-        ->and($this->flow->tools($this->flow->accessToken(), '/mcp/t/acme'))->toBe([]);
+        ->and($this->flow->refused($this->flow->accessToken(), '/mcp/t/acme'))->toBeTrue();
 
     $this->flow->mcp($acme, '/mcp/t/acme')->assertUnauthorized();
     $this->flow->refresh(refreshToken: $acmeRefresh)->assertStatus(400)->assertJsonPath('error', 'invalid_grant');
@@ -151,13 +191,12 @@ it('grants nothing to a connected client\'s token holding only mcp:use or *, and
 
     expect(actingTokenTools($this->alice, ['mcp:use'], $this->flow->client, '/mcp/t/acme'))->toBe([])
         ->and(actingTokenTools($this->alice, ['*'], $this->flow->client, '/mcp/t/acme'))->toBe([])
-        ->and(actingTokenTools($this->alice, ['actions:read', 'tenant:7'], $this->flow->client, '/mcp/t/acme'))->toBe(['list-team-posts'])
-        ->and(actingTokenTools($this->alice, ['actions:read', 'tenant:'.$this->other->id], $this->flow->client, '/mcp/t/other'))->toBe([]);
+        ->and(actingTokenTools($this->alice, ['actions:read', 'tenant:7'], $this->flow->client, '/mcp/t/acme'))->toBe(['list-team-posts']);
 
-    $mcpUse = new Flow($this);
-    $mcpUse->register();
+    app('auth')->forgetGuards();
+    Passport::actingAs($this->alice, ['actions:read', 'tenant:'.$this->other->id], 'api', Passport::client()->newQuery()->findOrFail($this->flow->client));
 
-    expect($mcpUse->tools($mcpUse->connect($this->alice, 'http://localhost/mcp/t/acme', 'mcp:use'), '/mcp/t/acme'))->toBe([]);
+    $this->postJson('/mcp/t/other', JsonRpc::legacy('tools/list'), ['Accept' => 'application/json, text/event-stream'])->assertUnauthorized();
 });
 
 it('grants nothing on a tenant connection while the tenant prefix is empty', function () {
@@ -166,16 +205,16 @@ it('grants nothing on a tenant connection while the tenant prefix is empty', fun
     config(['agentic-actions.abilities.tenant' => '']);
 
     expect($this->flow->tools($token, '/mcp/t/acme'))->toBe([])
-        ->and($this->flow->tools($token, '/mcp/t/other'))->toBe([])
-        ->and($this->flow->tools($token, '/mcp/actions'))->toBe([]);
+        ->and($this->flow->refused($token, '/mcp/t/other'))->toBeTrue()
+        ->and($this->flow->refused($token, '/mcp/actions'))->toBeTrue();
 });
 
-it('grants nothing for a connection whose tenant is not the tenant model', function () {
+it('refuses a connection whose tenant is not the tenant model with invalid_token', function () {
     $token = $this->flow->connect($this->alice, 'http://localhost/mcp/t/acme');
 
     McpConnection::for($this->alice)->update(['tenant_type' => 'post']);
 
-    expect($this->flow->tools($token, '/mcp/t/acme'))->toBe([]);
+    expect($this->flow->refused($token, '/mcp/t/acme'))->toBeTrue();
 });
 
 it('runs one connection query for a tools/list of fifteen tools', function () {

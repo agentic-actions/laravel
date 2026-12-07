@@ -145,5 +145,7 @@ it('restores nothing once the call is answered', function () {
     $transcript = Transcript::forUseChat($conversation, $this->user, agent: ($this->agent)($conversation));
 
     expect($transcript)->toBe(Transcript::forUseChat($conversation, $this->user))
-        ->and(end($transcript)['parts'])->toBe([['type' => 'text', 'text' => 'Deleted it.']]);
+        ->and(array_column(end($transcript)['parts'], 'type'))->each->toBe('text')
+        ->and(end($transcript)['parts'])->not->toBeEmpty()
+        ->and(last(end($transcript)['parts'])['text'])->toEndWith('Deleted it.');
 });

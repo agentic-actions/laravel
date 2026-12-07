@@ -108,7 +108,7 @@ it('lists only the Read tools after a refresh narrowed to actions:read, still on
     $this->flow->refresh(scope: 'actions:read')->assertOk();
 
     expect($this->flow->tools($this->flow->accessToken(), '/mcp/t/acme'))->toBe(['list-team-posts'])
-        ->and($this->flow->tools($this->flow->accessToken(), '/mcp/t/other'))->toBe([]);
+        ->and($this->flow->refused($this->flow->accessToken(), '/mcp/t/other'))->toBeTrue();
 });
 
 it('keeps the binding through a refresh that names another resource', function () {
@@ -116,6 +116,6 @@ it('keeps the binding through a refresh that names another resource', function (
 
     $this->flow->refresh('http://localhost/mcp/t/other')->assertOk();
 
-    expect($this->flow->tools($this->flow->accessToken(), '/mcp/t/other'))->toBe([])
+    expect($this->flow->refused($this->flow->accessToken(), '/mcp/t/other'))->toBeTrue()
         ->and($this->flow->tools($this->flow->accessToken(), '/mcp/t/acme'))->toBe(['create-team-post', 'list-team-posts']);
 });

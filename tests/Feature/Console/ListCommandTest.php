@@ -106,7 +106,7 @@ describe('blocks', function () {
 
         expect(actionBlock($output, 'publish-note'))->toContain('  web        open, no route yet', '  agents     skipped: not declared', '  mcp        skipped: not declared')
             ->and(actionBlock($output, 'plain-note'))->toContain('  web        skipped: no #[Expose]', '  agents     skipped: no #[Expose]', '  mcp        skipped: no #[Expose]')
-            ->and(actionBlock($output, 'delete-note'))->toContain('  effect     destructive', '  agents     skipped: effect destructive: offered to agents only when #[Expose(agents: [...])] names a toolset', '  mcp        skipped: effect destructive: MCP has no confirmation step');
+            ->and(actionBlock($output, 'delete-note'))->toContain('  effect     destructive', '  agents     skipped: effect destructive: offered to agents only when #[Expose(agents: [...])] names a toolset', '  mcp        skipped: effect destructive: offered to MCP only with #[Expose(mcp: \'confirm\')], which waits for the person on every call');
     });
 
     it('lists a hand-written route to an action exposed nowhere', function () {
@@ -318,6 +318,14 @@ describe('mcp line', function () {
             ->and(actionBlock($output, 'mcp-account'))->toContain('  mcp        open  POST mcp/actions');
     });
 
+    it('names the host the base path is bound to', function () {
+        config(['agentic-actions.mcp.url' => 'https://mcp.example.com', 'agentic-actions.mcp.path' => 'mcp']);
+
+        McpRoutes::mount('mcp', domain: 'mcp.example.com');
+
+        expect(actionBlock(listActionsCommand()[1], 'mcp-account'))->toContain('  mcp        open  POST mcp.example.com/mcp');
+    });
+
     it('says why nothing is mounted, as McpMount::unmounted() gives it', function (array $settings, bool $tenancy, string $name, string $line) {
         if ($tenancy) {
             $this->useTeamTenancy();
@@ -332,6 +340,7 @@ describe('mcp line', function () {
         'a null path' => [['agentic-actions.mcp.path' => null], false, 'create-note', 'open, not mounted: agentic-actions.mcp.path is null'],
         'a null tenant path' => [[], true, 'team-note', 'open, not mounted: agentic-actions.mcp.tenant_path is null'],
         'a tenant path without the parameter' => [['agentic-actions.mcp.tenant_path' => 'mcp/t/{tenant}'], true, 'team-note', 'open, not mounted: agentic-actions.mcp.tenant_path has no {team}'],
+        'an mcp.url that is not an origin' => [['agentic-actions.mcp.url' => 'https://mcp.example.com/mcp'], false, 'create-note', 'open, not mounted: agentic-actions.mcp.url is not an absolute http(s) origin'],
     ]);
 
     it('says the path belongs to another route when it should mount and the package\'s route is missing', function () {

@@ -17,7 +17,7 @@ use Symfony\Component\HttpFoundation\Response;
 final class OAuthServiceProvider extends ServiceProvider
 {
     /**
-     * Load the view, and once the app booted, register the read and write abilities as Passport scopes, described in
+     * Load the view, and once the app booted, register the four effects' abilities as Passport scopes, described in
      * plain words (the app's entries and descriptions win), and the consent screen when the app set no view.
      *
      * @upstream The package adds its scopes to Passport's list and keeps the app's.
@@ -34,6 +34,8 @@ final class OAuthServiceProvider extends ServiceProvider
             Passport::tokensCan([
                 (string) config('agentic-actions.abilities.read') => (string) __('agentic-actions::oauth.abilities.read', ['app' => config('app.name')]),
                 (string) config('agentic-actions.abilities.write') => (string) __('agentic-actions::oauth.abilities.write', ['app' => config('app.name')]),
+                (string) config('agentic-actions.abilities.destructive') => (string) __('agentic-actions::oauth.abilities.destructive', ['app' => config('app.name')]),
+                (string) config('agentic-actions.abilities.external') => (string) __('agentic-actions::oauth.abilities.external', ['app' => config('app.name')]),
                 ...Passport::$scopes,
             ]);
 

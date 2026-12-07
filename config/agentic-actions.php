@@ -90,7 +90,9 @@ return [
     | "tenant" until you set it: name your routes' segment, such as "team"
     | for teams/{team}. "scope" names a ScopesToTenant class that keeps
     | ActionContext::find() and datasets to the tenant's rows; without it,
-    | or Actions::scopeUsing(), they throw MissingContext.
+    | or Actions::scopeUsing(), they throw MissingContext. "directory"
+    | names a ListsTenants class: the tenants a person may use over MCP when
+    | mcp.tenant_argument is set.
     | See https://agentic-actions.com/concepts#tenants.
     |
     */
@@ -100,6 +102,7 @@ return [
         'parameter' => 'tenant',
         'membership' => null,
         'scope' => null,
+        'directory' => null,
     ],
 
     /*
@@ -193,12 +196,33 @@ return [
     | as Claude sign in with OAuth: see
     | https://agentic-actions.com/mcp#connect-claude-chatgpt-and-other-remote-clients-oauth.
     |
+    | "url" (an absolute origin such as https://mcp.example.com) binds the
+    | base path to that host. "tenant_argument" (such as "store") makes the
+    | base path serve tenant-scoped actions too, each taking that argument,
+    | in the tenants tenant.directory lists; null keeps the base path for
+    | the rest. Past "list_tenants_limit" tenants, tools/list stops checking
+    | each tenant. "sanctum_all_tenants" lets a Sanctum token with no tenant
+    | grant use every tenant there. "never" names actions MCP never serves,
+    | by name or class, and actions:check fails for each that asks. A
+    | Destructive or External action asks MCP with
+    | #[Expose(mcp: 'confirm')]: each call waits for the person, in a form
+    | when the client shows one. "confirm_code" false refuses such a call
+    | from any other client instead of giving it a one-time code, which
+    | passes through the client's model; a code lasts "confirm_ttl" seconds.
+    |
     */
 
     'mcp' => [
         'path' => 'mcp/actions',
+        'url' => env('AGENTIC_ACTIONS_MCP_URL'),
         'tenant_path' => null,
         'tenant_pattern' => null,
+        'tenant_argument' => null,
+        'list_tenants_limit' => 10,
+        'sanctum_all_tenants' => false,
+        'never' => [],
+        'confirm_code' => true,
+        'confirm_ttl' => 600,
         'middleware' => ['auth:sanctum', 'throttle:agentic-actions-mcp'],
         'per_minute' => 60,
     ],
