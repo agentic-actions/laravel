@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.9.0-beta.11 - 2026-12-07
+
+One MCP URL can now serve every tenant a person may use (`mcp.tenant_argument`), with the tenant named on each call, chosen on the OAuth consent screen, and checked again on every call. Destructive and External actions can opt in to MCP behind a confirmation of each call (`#[Expose(mcp: 'confirm')]`), and `mcp.never` keeps actions off MCP. Nothing changes for an app that sets none of them; see Upgrading for an app on OAuth.
+
 ### Added
 
 - **One MCP URL for every tenant (`mcp.tenant_argument`).** With `mcp.tenant_argument` (such as `store`) and a `tenant.directory` class implementing the new `ListsTenants` contract, the base MCP path serves the tenant-scoped actions too, each with an optional argument naming the tenant: one available tenant fills it in, several answer a question listing them, and a value matches a tenant's name, address or alias, an exact match winning over a prefix, and answers which one when it names two. A `list-{plural}` tool lists the tenants with the app's details. Membership, abilities, `authorize()` and the directory's availability are read again on every call, a token with a `tenant:{key}` grant works only in that tenant, a Sanctum token with no tenant grant reaches none unless `mcp.sanctum_all_tenants` is on, every sentence a call answers names the tenant, and `tools/list` answers in one page. The tenant path is unchanged, and the new MCP tenant argument row of `actions:check` fails a missing directory and an action that takes the argument's or the list tool's name ([one URL for every tenant](docs/mcp.md#one-url-for-every-tenant)).
