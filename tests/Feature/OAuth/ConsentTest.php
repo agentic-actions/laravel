@@ -169,7 +169,7 @@ it('answers an unknown team and a team the person is not in with the same 403, b
     $foreign = $this->flow->authorize($this->alice, 'http://localhost/mcp/t/other')->assertForbidden();
 
     expect($unknown->getContent())->toBe($foreign->getContent())
-        ->and($foreign->getContent())->toContain('This app cannot be connected to this address. Check the URL you entered.')
+        ->and($foreign->getContent())->toContain('You cannot connect this address: it names nothing you are a member of. Check the URL you entered, or ask for access.')
         ->and(session('authToken'))->toBeNull()
         ->and(session(BindConsent::SESSION))->toBeNull();
 });

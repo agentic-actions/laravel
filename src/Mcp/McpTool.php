@@ -70,8 +70,16 @@ final class McpTool extends Tool
         return [
             ...($this->argument === null ? [] : [$this->argument => $schema->string()->description(TenantArgument::translate('argument', [], $locale))]),
             ...$types,
-            ...($this->confirms() ? [self::CONFIRM => $schema->string()->description((string) trans('agentic-actions::mcp.confirm_argument', [], $locale))] : []),
+            ...($this->confirms() && self::codes() ? [self::CONFIRM => $schema->string()->description((string) trans('agentic-actions::mcp.confirm_argument', [], $locale))] : []),
         ];
+    }
+
+    /**
+     * Whether a client without forms confirms with a one-time code (mcp.confirm_code), rather than being refused.
+     */
+    public static function codes(): bool
+    {
+        return config('agentic-actions.mcp.confirm_code', true) !== false;
     }
 
     /**

@@ -289,6 +289,18 @@ final class Flow
     }
 
     /**
+     * Whether a token is refused on a path as a credential that does not count there: 401, with a challenge that says
+     * invalid_token and names the path's metadata, so the client signs in again.
+     */
+    public function refused(?string $token, string $path): bool
+    {
+        $response = $this->mcp($token, $path);
+        $challenge = (string) $response->headers->get('WWW-Authenticate');
+
+        return $response->status() === 401 && str_contains($challenge, 'error="invalid_token"') && str_contains($challenge, 'resource_metadata="');
+    }
+
+    /**
      * Keep the pair a token answer issued.
      *
      * @param  TestResponse<Response>  $response

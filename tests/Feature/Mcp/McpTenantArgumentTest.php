@@ -227,10 +227,27 @@ it('lists the stores with the person\'s role, availability and the connection', 
     StoreDirectory::$unavailable[$this->globex->id] = 'Your role in "Globex" does not allow AI connections.';
     $token = storeToken();
 
-    expect(storeCall($token, 'list-stores'))->toBe(["You can act in 1 stores. Pass one as \"store\".\n---\n".json_encode([
+    expect(storeCall($token, 'list-stores'))->toBe(["You can act in 1 store. Pass it as \"store\", or leave \"store\" out.\n---\n".json_encode([
         'stores' => [
             ['name' => 'Acme', 'address' => 'acme.shop.test', 'role' => 'owner', 'available' => true],
             ['name' => 'Globex', 'address' => 'globex.shop.test', 'role' => 'viewer', 'available' => false, 'reason' => 'Your role in "Globex" does not allow AI connections.'],
+        ],
+        'connection' => 'all',
+    ], JSON_UNESCAPED_SLASHES), false]);
+});
+
+it('counts the stores it may act in, and points at the reasons when none is available now', function () {
+    $token = storeToken();
+
+    expect(storeCall($token, 'list-stores')[0])->toStartWith("You can act in 2 stores. Pass one as \"store\".\n---\n");
+
+    StoreDirectory::$unavailable[$this->acme->id] = 'Suspended.';
+    StoreDirectory::$unavailable[$this->globex->id] = 'Suspended.';
+
+    expect(storeCall($token, 'list-stores'))->toBe(["There is no store this connection can act in now. Each one's reason is below the dashes.\n---\n".json_encode([
+        'stores' => [
+            ['name' => 'Acme', 'address' => 'acme.shop.test', 'role' => 'owner', 'available' => false, 'reason' => 'Suspended.'],
+            ['name' => 'Globex', 'address' => 'globex.shop.test', 'role' => 'owner', 'available' => false, 'reason' => 'Suspended.'],
         ],
         'connection' => 'all',
     ], JSON_UNESCAPED_SLASHES), false]);

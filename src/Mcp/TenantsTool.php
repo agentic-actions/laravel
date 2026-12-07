@@ -48,7 +48,8 @@ final class TenantsTool extends Tool
             $tenants->narrowed && $tenants->bound !== null => $tenants->unusable($tenants->bound),
             $tenants->narrowed => $tenants->line('tenant_unavailable'),
             $tenants->listings === [] => $tenants->line('listed_none'),
-            default => $tenants->line('listed', ['count' => count($tenants->available())]),
+            $tenants->available() === [] => $tenants->line('listed_unavailable'),
+            default => $tenants->counted('listed', count($tenants->available())),
         };
 
         $data = [

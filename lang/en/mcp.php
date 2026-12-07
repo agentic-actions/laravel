@@ -6,6 +6,7 @@ return [
     'confirm_argument' => 'Leave this out. Set it only to the code an earlier answer of this tool gave, once the person has agreed.',
     'confirm_required' => 'Not done yet: the person must confirm this call first. Tell them what it does (below) and ask whether to go ahead. If they agree, call :action again with the same arguments and ":field" set to ":code". The code works once, only for this call, for :minutes minutes.',
     'confirm_invalid' => 'Not done: this confirmation does not fit this call, or it expired or was already used. Nothing ran. Call again without ":field" to ask the person again.',
+    'confirm_no_form' => 'Not done: this call needs the person\'s confirmation, which this client cannot ask for. Nothing ran. Tell the person what it does (below); they can do it in the app.',
     'confirm_cancelled' => 'Not done: the person closed the confirmation without answering, so nothing ran. Ask again only if it still matters.',
     'argument' => 'The :argument\'s name or address, from :list; needed if you have more than one.',
     'in_tenant' => 'In ":tenant": :sentence',
@@ -22,7 +23,8 @@ return [
     'tenant_unusable' => 'Not done: ":tenant" cannot be used from here.',
     'tenant_closed' => 'Not done: ":action" is not available in ":tenant".',
     'list_description' => 'List the :plural you can act in, with your role in each. Pass one as ":argument" to the other tools.',
-    'listed' => 'You can act in :count :plural. Pass one as ":argument".',
+    'listed' => '{1} You can act in 1 :argument. Pass it as ":argument", or leave ":argument" out.|[2,*] You can act in :count :plural. Pass one as ":argument".',
     'listed_one' => 'This connection works only in ":tenant".',
     'listed_none' => 'There is no :argument this connection can act in.',
+    'listed_unavailable' => 'There is no :argument this connection can act in now. Each one\'s reason is below the dashes.',
 ];

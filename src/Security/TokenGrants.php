@@ -5,7 +5,6 @@ namespace AgenticActions\Security;
 use AgenticActions\Contracts\ReadsTokenGrants;
 use AgenticActions\Effect;
 use AgenticActions\Mcp\McpMount;
-use AgenticActions\Mcp\TenantArgument;
 use AgenticActions\OAuth\McpConnection;
 use Illuminate\Auth\SessionGuard;
 use Illuminate\Contracts\Auth\Authenticatable;
@@ -111,16 +110,14 @@ final class TokenGrants implements ReadsTokenGrants
         $connection = McpConnection::of($token, $actor);
         $scopes = array_values(array_intersect((array) ($token->toArray()['oauth_scopes'] ?? []), array_map(fn (Effect $effect): mixed => config("agentic-actions.abilities.{$effect->value}"), Effect::cases()), $connection === null ? [] : (array) $connection->scopes));
         $prefix = (string) config('agentic-actions.abilities.tenant');
-        $model = config('agentic-actions.tenant.model');
 
+        // A tenant's connection counts on its tenant's path, and on the base path while it takes a tenant argument,
+        // where it is narrowed to that tenant: both reach that tenant's actions alone.
         return match (true) {
-            $connection === null => [],
-            $connection->tenant_type === null => $route->getName() === McpMount::ROUTE ? $scopes : [],
-            $prefix === '' || ! is_string($model) || ! is_subclass_of($model, Model::class) || $connection->tenant_type !== (new $model)->getMorphClass() => [],
-            // A tenant's connection counts on the tenant path, and on the base path while it takes a tenant argument,
-            // where it is narrowed to that tenant: both reach that tenant's actions alone.
-            $route->getName() === McpMount::TENANT_ROUTE || ($route->getName() === McpMount::ROUTE && TenantArgument::name() !== null) => [...$scopes, $prefix.$connection->tenant_id],
-            default => [],
+            $connection === null, ! $connection->countsOn($route) => [],
+            $connection->tenant_type === null => $scopes,
+            $prefix === '' => [],
+            default => [...$scopes, $prefix.$connection->tenant_id],
         };
     }
 

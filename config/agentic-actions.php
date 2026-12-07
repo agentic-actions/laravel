@@ -205,8 +205,10 @@ return [
     | grant use every tenant there. "never" names actions MCP never serves,
     | by name or class, and actions:check fails for each that asks. A
     | Destructive or External action asks MCP with
-    | #[Expose(mcp: 'confirm')]: each call waits for the person, and its
-    | code lasts "confirm_ttl" seconds.
+    | #[Expose(mcp: 'confirm')]: each call waits for the person, in a form
+    | when the client shows one. "confirm_code" false refuses such a call
+    | from any other client instead of giving it a one-time code, which
+    | passes through the client's model; a code lasts "confirm_ttl" seconds.
     |
     */
 
@@ -219,6 +221,7 @@ return [
         'list_tenants_limit' => 10,
         'sanctum_all_tenants' => false,
         'never' => [],
+        'confirm_code' => true,
         'confirm_ttl' => 600,
         'middleware' => ['auth:sanctum', 'throttle:agentic-actions-mcp'],
         'per_minute' => 60,

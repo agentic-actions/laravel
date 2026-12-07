@@ -163,7 +163,7 @@ it('offers no choice on the base path without a tenant argument, and ignores a p
     expect(McpConnection::for($alice)->sole()->tenant_id)->toBeNull();
 });
 
-it('narrows a tenant path\'s connection to its tenant on the base path, and grants it nothing there without a tenant argument', function () {
+it('narrows a tenant path\'s connection to its tenant on the base path, and refuses it there without a tenant argument', function () {
     $token = $this->flow->connect($this->alice, url('/mcp/t/acme'), 'actions:read');
 
     expect($this->flow->tools($token, '/mcp'))->toBe(['list-stores', 'store-posts'])
@@ -171,7 +171,7 @@ it('narrows a tenant path\'s connection to its tenant on the base path, and gran
 
     config(['agentic-actions.mcp.tenant_argument' => null]);
 
-    expect($this->flow->tools($token, '/mcp'))->toBe([]);
+    expect($this->flow->refused($token, '/mcp'))->toBeTrue();
 });
 
 it('lets a base-path connection picked for one store work on that store\'s path, and on no other store\'s', function () {
@@ -181,5 +181,27 @@ it('lets a base-path connection picked for one store work on that store\'s path,
 
     expect($this->flow->tools($token, '/mcp/t/globex'))->toBe(['store-posts'])
         ->and($globex->json('result.content.0.text'))->toBe("Found.\n---\n".json_encode(['titles' => ['Globex plan']]))
-        ->and($this->flow->tools($token, '/mcp/t/acme'))->toBe([]);
+        ->and($this->flow->refused($token, '/mcp/t/acme'))->toBeTrue();
+});
+
+it('refuses a connection for every store on a store\'s path with invalid_token, so the client signs in again', function () {
+    $token = $this->flow->connect($this->alice, 'http://localhost/mcp', 'actions:read');
+
+    expect($this->flow->tools($token, '/mcp'))->toBe(['list-stores', 'account-name', 'store-posts'])
+        ->and($this->flow->refused($token, '/mcp/t/acme'))->toBeTrue()
+        ->and($this->flow->refused($token, '/mcp/t/'.$this->globex->id))->toBeTrue();
+});
+
+it('refuses a store\'s path to a person the directory lists it unavailable to, with the directory\'s reason, and records nothing', function () {
+    StoreDirectory::$unavailable[$this->globex->id] = 'Your role in this store does not allow AI connections.';
+    $this->flow->register();
+
+    $this->flow->authorize($this->alice, 'http://localhost/mcp/t/globex')
+        ->assertForbidden()
+        ->assertSee('You cannot connect &quot;Globex&quot; now. Your role in this store does not allow AI connections.', false);
+
+    expect(session(BindConsent::SESSION))->toBeNull()
+        ->and(McpConnection::query()->count())->toBe(0);
+
+    $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme')->assertOk();
 });

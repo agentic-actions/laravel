@@ -1732,7 +1732,7 @@ final class Checks
             }
 
             // A confirmed action's call carries its code in "confirm", which would shadow a field of that name.
-            if ($subject['entry']->confirmsOnMcp() && array_key_exists(McpTool::CONFIRM, (array) ($this->advertisedNode($subject['action'])['properties'] ?? []))) {
+            if (McpTool::codes() && $subject['entry']->confirmsOnMcp() && array_key_exists(McpTool::CONFIRM, (array) ($this->advertisedNode($subject['action'])['properties'] ?? []))) {
                 $findings[] = self::fail('MCP confirm', "{$class}: MCP confirms each of its calls with a code in the \"".McpTool::CONFIRM.'" argument, which its agent input also declares, so MCP clients cannot send that field. Rename the field.');
             }
         }

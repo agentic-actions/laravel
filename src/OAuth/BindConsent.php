@@ -95,8 +95,12 @@ final class BindConsent
         $tenant = $tenanted ? McpMount::tenant($path[1]) : null;
 
         if ($model === null || array_diff((array) $model->getAttribute('grant_types'), ['authorization_code', 'refresh_token']) !== []
-            || preg_grep('/[^\x21-\x5B\x5D-\x7E]/', (array) $model->getAttribute('redirect_uris')) !== [] || ($tenanted && ($tenant === null || ! Tenants::member($person, $tenant, null)))) {
+            || preg_grep('/[^\x21-\x5B\x5D-\x7E]/', (array) $model->getAttribute('redirect_uris')) !== []) {
             self::refuse();
+        }
+
+        if ($tenanted) {
+            self::admit($person, $tenant);
         }
 
         $choices = ! $tenanted && TenantArgument::name() !== null ? self::choices($person) : null;
@@ -146,6 +150,21 @@ final class BindConsent
             });
         } catch (QueryException) {
             self::refuse();
+        }
+    }
+
+    /**
+     * Refuse a tenant path's screen to a person who may not connect its tenant: an unknown tenant and one the person is
+     * not in get the same answer, and a tenant the directory lists as unavailable gets its reason.
+     */
+    private static function admit(Model&Authenticatable $person, ?Model $tenant): void
+    {
+        abort_if($tenant === null || ! Tenants::member($person, $tenant, null), 403, __('agentic-actions::oauth.not_member'));
+
+        foreach (app(Directory::class)->for($person) as $listing) {
+            if (! $listing->available && $listing->tenant->is($tenant)) {
+                abort(403, trim(__('agentic-actions::oauth.tenant_unavailable', ['tenant' => $listing->name]).' '.$listing->reason));
+            }
         }
     }
 

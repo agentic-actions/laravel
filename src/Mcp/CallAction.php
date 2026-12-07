@@ -18,7 +18,6 @@ use Laravel\Mcp\Server\ToolInvoker;
 use Laravel\Mcp\Transport\JsonRpcRequest;
 use Laravel\Mcp\Transport\JsonRpcResponse;
 use stdClass;
-use Symfony\Component\HttpFoundation\HeaderBag;
 use Throwable;
 
 /**
@@ -108,10 +107,13 @@ final class CallAction extends CallTool
      * @return Generator<JsonRpcResponse>|JsonRpcResponse
      *
      * @throws JsonRpcException as CallTool does for a mirrored header that does not match, and as confirmByForm() does
+     *
+     * @upstream Mirrored headers are checked only on a laravel/mcp whose context carries them.
      */
     private function confirm(JsonRpcRequest $request, ServerContext $context, McpTool $tool): Generator|JsonRpcResponse
     {
-        if ($context->headers instanceof HeaderBag) {
+        // A laravel/mcp without mirrored headers has no headers on its context and nothing to check.
+        if (isset($context->headers)) {
             $this->validateMirroredHeaders($tool, $request, $context->headers);
         }
 
@@ -127,6 +129,10 @@ final class CallAction extends CallTool
 
         if (self::formCapable($request)) {
             return self::confirmByForm($request, $tool, $card, $connection, $claims);
+        }
+
+        if (! McpTool::codes()) {
+            return self::error($request, $tool->named(self::line($tool, 'mcp.confirm_no_form')).self::data($card));
         }
 
         $code = $arguments[McpTool::CONFIRM] ?? null;
@@ -199,9 +205,18 @@ final class CallAction extends CallTool
         }
 
         $sentence = self::line($tool, 'mcp.confirm_required', ['action' => $tool->name(), 'field' => McpTool::CONFIRM, 'code' => $code, 'minutes' => (int) ceil($ttl / 60)]);
+
+        return self::error($request, $tool->named($sentence).self::data($card));
+    }
+
+    /**
+     * What the call does, as data after the dashes: the card's title, summary and rule.
+     */
+    private static function data(ApprovalCard $card): string
+    {
         $data = ['confirm' => ['title' => $card->title, 'summary' => $card->summary, ...($card->rule === null ? [] : ['rule' => $card->rule])]];
 
-        return self::error($request, $tool->named($sentence)."\n---\n".json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        return "\n---\n".json_encode($data, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     }
 
     /**

@@ -158,9 +158,27 @@ final class TenantArgument
      */
     public static function translate(string $key, array $replace, string $locale): string
     {
+        return (string) trans("agentic-actions::mcp.{$key}", [...self::replacements(), ...$replace], $locale);
+    }
+
+    /**
+     * A counted line of the mcp group in the request's locale, its form chosen by the count.
+     */
+    public function counted(string $key, int $count): string
+    {
+        return (string) trans_choice("agentic-actions::mcp.{$key}", $count, self::replacements(), $this->locale);
+    }
+
+    /**
+     * The argument, its plural and the list tool, as every line of the group may name them.
+     *
+     * @return array<string, string>
+     */
+    private static function replacements(): array
+    {
         $name = (string) self::name();
 
-        return (string) trans("agentic-actions::mcp.{$key}", ['argument' => $name, 'plural' => Str::plural($name), 'list' => self::listTool(), ...$replace], $locale);
+        return ['argument' => $name, 'plural' => Str::plural($name), 'list' => self::listTool()];
     }
 
     /**

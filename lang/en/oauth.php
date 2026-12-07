@@ -14,6 +14,8 @@ return [
     'all_tenants' => 'All my :plural',
     'no_tenants' => 'You have no :argument you can connect yet. Once you can use one, connect again.',
     'tenant_gone' => 'You can no longer connect that :argument. Start connecting again and choose another.',
+    'not_member' => 'You cannot connect this address: it names nothing you are a member of. Check the URL you entered, or ask for access.',
+    'tenant_unavailable' => 'You cannot connect ":tenant" now.',
     'redirect' => 'After you answer, you go to :host.',
     'local' => 'After you answer, you go back to an app on this device (:host).',
     'person' => 'Signed in as :person',

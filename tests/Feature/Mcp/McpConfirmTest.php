@@ -172,3 +172,31 @@ it('tells the client\'s model that an answer asking for a confirmation is no ref
     'the tenant path' => [false, 'The one exception is an answer asking for the person\'s confirmation, which is not a refusal: ask the person, then call again as it says.'],
     'stores mode' => [true, 'There are two exceptions, and neither is a refusal: an answer asking which store, and one asking for the person\'s confirmation.'],
 ]);
+
+it('mints and takes no code with mcp.confirm_code off: a client without forms is told nothing ran, and a form still confirms', function () {
+    config(['agentic-actions.mcp.confirm_code' => false]);
+    $refusal = 'Not done: this call needs the person\'s confirmation, which this client cannot ask for. Nothing ran. Tell the person what it does (below); they can do it in the app.'
+        ."\n---\n".json_encode(['confirm' => ['title' => 'This removes something and cannot be undone. Go ahead?', 'summary' => [['label' => 'Post', 'value' => 'Acme plan']]]]);
+    $tools = collect($this->mcp('/mcp/t/acme', JsonRpc::legacy('tools/list'), $this->token)->json('result.tools'))->keyBy('name');
+
+    expect($tools['confirm-delete-post']['inputSchema']['properties'])->not->toHaveKey('confirm')
+        ->and(Confirming::call('/mcp/t/acme', $this->token, 'confirm-delete-post', ['title' => 'Acme plan']))->toBe([$refusal, true])
+        ->and(Confirming::call('/mcp/t/acme', $this->token, 'confirm-delete-post', ['title' => 'Acme plan', 'confirm' => '0123456789abcdef']))->toBe([$refusal, true])
+        ->and(ConfirmDeletePost::$handled)->toBe([]);
+
+    $asked = Confirming::form('/mcp/t/acme', $this->token, 'confirm-delete-post', ['title' => 'Acme plan']);
+    $ran = Confirming::form('/mcp/t/acme', $this->token, 'confirm-delete-post', ['title' => 'Acme plan'], Confirming::answer($asked, 'confirm-delete-post', 'accept'));
+
+    expect([$ran->json('result.content.0.text'), $ran->json('result.isError')])->toBe(['Deleted Acme plan.', false])
+        ->and(ConfirmDeletePost::$handled)->toBe([[$this->acme->id, 'Acme plan']]);
+});
+
+it('takes no code minted while mcp.confirm_code was on once it is off', function () {
+    $code = Confirming::code(Confirming::call('/mcp/t/acme', $this->token, 'confirm-delete-post', ['title' => 'Acme plan'])[0]);
+
+    config(['agentic-actions.mcp.confirm_code' => false]);
+
+    expect(Confirming::call('/mcp/t/acme', $this->token, 'confirm-delete-post', ['title' => 'Acme plan', 'confirm' => $code])[1])->toBeTrue()
+        ->and(ConfirmDeletePost::$handled)->toBe([])
+        ->and(Post::query()->count())->toBe(1);
+});

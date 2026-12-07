@@ -2,10 +2,13 @@
 
 namespace AgenticActions\OAuth;
 
+use AgenticActions\Mcp\McpMount;
+use AgenticActions\Mcp\TenantArgument;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
+use Illuminate\Routing\Route;
 use Laravel\Passport\AccessToken;
 use Laravel\Passport\Client;
 use Laravel\Passport\Passport;
@@ -91,6 +94,31 @@ final class McpConnection extends Model
         self::$tokens ??= new WeakMap;
 
         return (self::$tokens[$token] ??= (is_string($client) && $client !== '' ? self::for($person)->where('client_id', $client)->first() : null) ?? false) ?: null;
+    }
+
+    /**
+     * Whether the connection counts on this package MCP route: one for every tenant on the base path; one for a tenant
+     * on that tenant's path, and on the base path while it takes a tenant argument.
+     *
+     * @internal
+     */
+    public function countsOn(Route $route): bool
+    {
+        if ($this->tenant_type === null) {
+            return $route->getName() === McpMount::ROUTE;
+        }
+
+        $model = config('agentic-actions.tenant.model');
+
+        if (! is_string($model) || ! is_subclass_of($model, Model::class) || $this->tenant_type !== (new $model)->getMorphClass()) {
+            return false;
+        }
+
+        return match ($route->getName()) {
+            McpMount::ROUTE => TenantArgument::name() !== null,
+            McpMount::TENANT_ROUTE => (string) McpMount::tenant($route->parameter((string) config('agentic-actions.tenant.parameter')))?->getKey() === (string) $this->tenant_id,
+            default => false,
+        };
     }
 
     /**

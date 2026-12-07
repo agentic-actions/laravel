@@ -284,8 +284,8 @@ it('keeps the URL the person approved when the token request names another', fun
     $token = $this->flow->accessToken();
 
     expect($this->flow->tools($token, '/mcp/t/acme'))->toBe(['create-team-post', 'list-team-posts'])
-        ->and($this->flow->tools($token, '/mcp/t/other'))->toBe([])
-        ->and($this->flow->tools($token, '/mcp/actions'))->toBe([]);
+        ->and($this->flow->refused($token, '/mcp/t/other'))->toBeTrue()
+        ->and($this->flow->refused($token, '/mcp/actions'))->toBeTrue();
 });
 
 it('refuses a tenant the person is not in, however the resource spells it', function (string $resource) {
@@ -537,7 +537,7 @@ it('keeps a token left from an earlier grant to the scopes the person approved f
     Passport::token()->newQuery()->whereKey($id)->update(['revoked' => false]);
 
     expect($this->flow->tools($acme, '/mcp/t/other'))->toBe(['list-team-posts'])
-        ->and($this->flow->tools($acme, '/mcp/t/acme'))->toBe([])
+        ->and($this->flow->refused($acme, '/mcp/t/acme'))->toBeTrue()
         ->and($this->flow->tools($this->flow->accessToken(), '/mcp/t/other'))->toBe(['list-team-posts']);
 })->group('database');
 
@@ -639,7 +639,7 @@ it('answers refusals, errors and challenges with nothing of the package\'s inter
 
     $bodies = [
         (string) $this->flow->authorize($this->alice, 'http://localhost/mcp/t/acme', method: 'plain')->assertStatus(400)->getContent(),
-        (string) $this->flow->authorize($this->alice, 'http://localhost/mcp/t/unknown')->assertForbidden()->assertSee('This app cannot be connected to this address.')->getContent(),
+        (string) $this->flow->authorize($this->alice, 'http://localhost/mcp/t/unknown')->assertForbidden()->assertSee('You cannot connect this address: it names nothing you are a member of.')->getContent(),
         (string) $this->flow->mcp('not-a-token', '/mcp/t/acme')->assertUnauthorized()->assertExactJson(['message' => 'Unauthenticated.'])->getContent(),
     ];
 

@@ -80,9 +80,11 @@ final class Directory
     }
 
     /**
-     * The listing among these that a value names: one listing, a list of two or more (ambiguous), or null. Every
-     * identifier counts the same (name, handle, alias, key, exactly or by a unique prefix of all but the key): a value
-     * that names two tenants in any way is ambiguous, so no tenant's name can take over another's address.
+     * The listing among these that a value names: one listing, a list of two or more (ambiguous), or null. An exact
+     * identifier (name, handle, alias or key) wins over a prefix: one exact hit is the tenant, two or more are
+     * ambiguous, and only when nothing matches exactly does a unique prefix of a name, handle or alias (never the key)
+     * name one. A value that names two tenants the same way is ambiguous, so no tenant's name can take over another's
+     * address.
      *
      * @param  list<Listing>  $among
      * @return Listing|list<Listing>|null
@@ -95,19 +97,19 @@ final class Directory
             return null;
         }
 
-        $found = array_values(array_filter($among, function (Listing $listing) use ($needle): bool {
-            if (in_array($needle, $listing->identifiers(), true)) {
-                return true;
-            }
+        $found = array_values(array_filter($among, fn (Listing $listing): bool => in_array($needle, $listing->identifiers(), true)));
 
-            foreach ($listing->prefixable() as $identifier) {
-                if (str_starts_with($identifier, $needle)) {
-                    return true;
+        if ($found === []) {
+            $found = array_values(array_filter($among, function (Listing $listing) use ($needle): bool {
+                foreach ($listing->prefixable() as $identifier) {
+                    if (str_starts_with($identifier, $needle)) {
+                        return true;
+                    }
                 }
-            }
 
-            return false;
-        }));
+                return false;
+            }));
+        }
 
         return match (count($found)) {
             0 => null,
