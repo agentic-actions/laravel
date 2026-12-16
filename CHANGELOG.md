@@ -5,6 +5,7 @@
 ### Fixed
 
 - **`actions:check` and `actions:list` read `mcp.tenant_argument`.** While the base path serves tenant-scoped actions, `actions:check` warned that each one was unreachable because `mcp.tenant_path` is null, and `actions:list` showed it as not mounted. Both now count the base path for such an action, and still name the tenant path when it mounts.
+- **`actions:list` says why the base path leaves out a tenant-scoped action** whose input field has the name of `mcp.tenant_argument`, instead of naming the base path, which does not serve it.
 
 ## 0.9.0-beta.11 - 2026-12-07
 

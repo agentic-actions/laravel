@@ -164,7 +164,7 @@ The client connects, and `tools/list` comes back empty. Check, in order:
 - The token. Over MCP an ability counts only when the token names it, and `*` never counts. A Sanctum token made with `createToken('name')` has the default `['*']`, so it reaches nothing. Mint it with `['actions:read', 'actions:write']`.
 - The effect. Destructive and External actions are never listed over MCP.
 - The description. Under a bare `#[Expose]`, an action without a `$description` is left off MCP.
-- The path. With tenants, tenant-scoped actions are listed only on `mcp.tenant_path`, and the rest only on `mcp.path`. A token bound to a tenant reaches nothing on the base path. An unknown tenant, or one the person is not in, answers an empty list ([MCP tenants](mcp.md#tenants)).
+- The path. With tenants, tenant-scoped actions are listed on `mcp.tenant_path`, and the rest on `mcp.path`; while `mcp.tenant_argument` is set with a tenant directory, `mcp.path` lists the tenant-scoped ones too ([one URL for every tenant](mcp.md#one-url-for-every-tenant)). Without the argument, a token bound to a tenant reaches nothing on the base path. An unknown tenant, or one the person is not in, answers an empty list ([MCP tenants](mcp.md#tenants)).
 
 `actions:list` shows each action's `mcp` line, and [tokens and abilities](mcp.md#tokens-and-abilities) has the rules. For OAuth clients, see [when Claude cannot connect](mcp.md#when-claude-cannot-connect).
 
@@ -178,7 +178,8 @@ The client connects, and `tools/list` comes back empty. Check, in order:
 
 - `surfaces.mcp is off`: `AGENTIC_ACTIONS_MCP` is false;
 - `mcp.middleware names no configured guard`: no guard matches `auth:sanctum`. Run `php artisan install:api`, or name your own token guard;
-- `agentic-actions.mcp.tenant_path is null`, or `… has no {team}`: set `mcp.tenant_path`, such as `mcp/t/{team}`, using your `tenant.parameter`;
+- `agentic-actions.mcp.tenant_path is null`, or `… has no {team}`: set `mcp.tenant_path`, such as `mcp/t/{team}`, using your `tenant.parameter`, or serve the tenant-scoped actions on the base path with `mcp.tenant_argument` and a tenant directory ([one URL for every tenant](mcp.md#one-url-for-every-tenant));
+- `its input field [store] has the name of agentic-actions.mcp.tenant_argument`: the base path gives every tenant-scoped action an argument of that name, so it cannot serve an action with a field of the same name. Rename the field, or the argument;
 - `no action of this scope allows MCP`;
 - `the path belongs to another route`: a route of your own already holds the path.
 

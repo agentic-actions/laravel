@@ -2,6 +2,7 @@
 
 namespace AgenticActions\Console;
 
+use AgenticActions\ActionContext;
 use AgenticActions\Contracts\ReadsTokenGrants;
 use AgenticActions\Discovery\Groups;
 use AgenticActions\Discovery\Scan;
@@ -11,6 +12,8 @@ use AgenticActions\Exceptions\MisconfiguredDiscovery;
 use AgenticActions\Exposure\Entry;
 use AgenticActions\Http\ActionRequest;
 use AgenticActions\Mcp\McpMount;
+use AgenticActions\Mcp\McpTool;
+use AgenticActions\Mcp\TenantArgument;
 use AgenticActions\Pipeline\Authorizer;
 use AgenticActions\Pipeline\AuthorizeTiming;
 use AgenticActions\Security\TokenGrants;
@@ -164,14 +167,28 @@ final class ListCommand extends Command
 
         $open = $entry->confirmsOnMcp() ? 'open, each call confirmed by the person' : 'open';
 
+        $argument = TenantArgument::name();
+        $clash = false;
+
         // The first of its paths the package mounted: a tenant-scoped action on the tenant path, else on the base path
-        // while mcp.tenant_argument serves it there.
+        // while mcp.tenant_argument serves it there, unless an input field of its own takes the argument's name.
         foreach (McpMount::paths($entry) as $tenantPath) {
+            if (! $tenantPath && $argument !== null && $entry->tenantScoped && config('agentic-actions.tenant.model') !== null
+                && rescue(fn (): bool => McpTool::advertises($entry, ActionContext::system(), $argument), false, false)) {
+                $clash = true;
+
+                continue;
+            }
+
             $route = $this->laravel->make(Router::class)->getRoutes()->getByName($tenantPath ? McpMount::TENANT_ROUTE : McpMount::ROUTE);
 
             if ($route?->getAction(McpMount::MARK) === true) {
                 return "{$open}  POST ".($route->getDomain() === null ? '' : $route->getDomain().'/').$route->uri();
             }
+        }
+
+        if ($clash && McpMount::unreachable($entry) === null) {
+            return "{$open}, not mounted: its input field [{$argument}] has the name of agentic-actions.mcp.tenant_argument";
         }
 
         return "{$open}, not mounted: ".(McpMount::unreachable($entry) ?? 'the path belongs to another route');
