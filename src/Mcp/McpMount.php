@@ -190,6 +190,45 @@ final class McpMount
     }
 
     /**
+     * The paths that serve the entry, as unmounted()'s scope, the tenant path first: a tenant-scoped action is served on
+     * the tenant path, and on the base path too while mcp.tenant_argument is on; every other action on the base path.
+     *
+     * @return non-empty-list<bool>
+     */
+    public static function paths(Entry $entry): array
+    {
+        if (config('agentic-actions.tenant.model') === null) {
+            return [false];
+        }
+
+        $paths = array_values(array_filter([true, false], fn (bool $tenantPath): bool => self::servedOn($entry, $tenantPath)));
+
+        return $paths === [] ? [false] : $paths;
+    }
+
+    /**
+     * Why no path serves the entry, or null when one of its paths mounts. When none does, the reason of its last path:
+     * the base path's while mcp.tenant_argument serves a tenant-scoped action there, so a tenant path left null on
+     * purpose is never the reason.
+     *
+     * @param  array<int, string|null>|null  $reasons  unmounted() for each scope (0 base, 1 tenant), when already read
+     */
+    public static function unreachable(Entry $entry, ?array $reasons = null): ?string
+    {
+        $paths = self::paths($entry);
+
+        foreach ($paths as $tenantPath) {
+            if (($reasons === null ? self::unmounted($tenantPath) : $reasons[(int) $tenantPath]) === null) {
+                return null;
+            }
+        }
+
+        $last = $paths[array_key_last($paths)];
+
+        return $reasons === null ? self::unmounted($last) : $reasons[(int) $last];
+    }
+
+    /**
      * Whether mcp.never names the action, by its name or its class: MCP then never lists or runs it, whatever its
      * #[Expose] says.
      */

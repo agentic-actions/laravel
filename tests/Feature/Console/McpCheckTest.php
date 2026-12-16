@@ -411,4 +411,20 @@ describe('the tenant argument', function () {
 
         expect(mcpFindings([StorePosts::class, ListStores::class, StoreInSchema::class], 'MCP tenant argument'))->toBe([]);
     });
+
+    it('counts a tenant-scoped action as reachable on the base path, with the tenant path null', function () {
+        McpRoutes::mount('mcp/actions');
+
+        expect(mcpFindings([StorePosts::class, AccountName::class], 'MCP route'))->toBe([]);
+    });
+
+    it('still warns for a tenant-scoped action while the argument is set but no directory serves it on the base path', function () {
+        $this->useTeamTenancy();
+        config(['agentic-actions.tenant.directory' => null]);
+        McpRoutes::mount('mcp/actions');
+
+        expect(mcpFindings([TeamNote::class, McpAccount::class], 'MCP route'))->toBe([
+            ['warn', 'MCP route', TeamNote::class.' is tenant-scoped and allows MCP, but agentic-actions.mcp.tenant_path is null, so no MCP client can reach it. Set a tenant path such as mcp/t/{team}.'],
+        ]);
+    });
 });

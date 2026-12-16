@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+## 0.9.0-beta.12 - 2026-12-16
+
+`actions:check` and `actions:list` now count the base MCP path for tenant-scoped actions while `mcp.tenant_argument` serves them there. Nothing changes for an app.
+
+### Fixed
+
+- **`actions:check` and `actions:list` read `mcp.tenant_argument`.** While the base path serves tenant-scoped actions, `actions:check` warned that each one was unreachable because `mcp.tenant_path` is null, and `actions:list` showed it as not mounted. Both now count the base path for such an action, and still name the tenant path when it mounts.
+- **`actions:list` says why the base path leaves out a tenant-scoped action** whose input field has the name of `mcp.tenant_argument`, instead of naming the base path, which does not serve it.
+
 ## 0.9.0-beta.11 - 2026-12-07
 
 One MCP URL can now serve every tenant a person may use (`mcp.tenant_argument`), with the tenant named on each call, chosen on the OAuth consent screen, and checked again on every call. Destructive and External actions can opt in to MCP behind a confirmation of each call (`#[Expose(mcp: 'confirm')]`), and `mcp.never` keeps actions off MCP. Nothing changes for an app that sets none of them; see Upgrading for an app on OAuth.

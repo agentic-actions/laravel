@@ -17,6 +17,7 @@ use Tests\Fixtures\Checks\McpAccount;
 use Tests\Fixtures\Checks\McpRoutes;
 use Tests\Fixtures\Discovery\Segments\KebabNamed;
 use Tests\Fixtures\Initialize\ShowShareLink;
+use Tests\Fixtures\Mcp\Stores\StoreDirectory;
 use Tests\Fixtures\Misconfigured\DestructiveForAgents;
 use Tests\Fixtures\Misconfigured\ExposesNothing;
 use Tests\Fixtures\Misconfigured\NoAuthorize;
@@ -315,6 +316,37 @@ describe('mcp line', function () {
         [, $output] = listActionsCommand();
 
         expect(actionBlock($output, 'team-note'))->toContain('  mcp        open  POST mcp/t/{team}')
+            ->and(actionBlock($output, 'mcp-account'))->toContain('  mcp        open  POST mcp/actions');
+    });
+
+    it('names the base path for a tenant-scoped action while the tenant argument serves it there', function () {
+        $this->useTeamTenancy();
+        config(['agentic-actions.mcp.tenant_argument' => 'team', 'agentic-actions.tenant.directory' => StoreDirectory::class]);
+
+        McpRoutes::mount('mcp/actions');
+
+        expect(actionBlock(listActionsCommand()[1], 'team-note'))->toContain('  mcp        open  POST mcp/actions');
+    });
+
+    it('still names the tenant path first while the tenant argument also serves the action on the base path', function () {
+        $this->useTeamTenancy();
+        config(['agentic-actions.mcp.tenant_path' => 'mcp/t/{team}', 'agentic-actions.mcp.tenant_argument' => 'team', 'agentic-actions.tenant.directory' => StoreDirectory::class]);
+
+        McpRoutes::mount('mcp/actions');
+        McpRoutes::mount('mcp/t/{team}', McpMount::TENANT_ROUTE);
+
+        expect(actionBlock(listActionsCommand()[1], 'team-note'))->toContain('  mcp        open  POST mcp/t/{team}');
+    });
+
+    it('says a tenant-scoped action is not on the base path when one of its input fields takes the argument\'s name', function () {
+        $this->useTeamTenancy();
+        config(['agentic-actions.mcp.tenant_argument' => 'title', 'agentic-actions.tenant.directory' => StoreDirectory::class]);
+
+        McpRoutes::mount('mcp/actions');
+
+        [, $output] = listActionsCommand();
+
+        expect(actionBlock($output, 'team-note'))->toContain('  mcp        open, not mounted: its input field [title] has the name of agentic-actions.mcp.tenant_argument')
             ->and(actionBlock($output, 'mcp-account'))->toContain('  mcp        open  POST mcp/actions');
     });
 
