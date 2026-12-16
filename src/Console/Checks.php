@@ -1720,7 +1720,7 @@ final class Checks
 
         foreach ($open as $subject) {
             $class = $subject['entry']->class;
-            $reason = $reasons[$tenanted && $subject['entry']->tenantScoped];
+            $reason = McpMount::unreachable($subject['entry'], $reasons);
 
             // A bare #[Expose] skips quietly here, as ExposureRule does; actions:list still says why nothing mounts.
             if ($subject['expose']?->mcp === true && $reason === 'mcp.middleware names no configured guard') {

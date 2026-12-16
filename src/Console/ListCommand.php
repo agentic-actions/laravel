@@ -162,15 +162,19 @@ final class ListCommand extends Command
             return 'closed: agentic-actions.mcp.never names it';
         }
 
-        $tenantScoped = config('agentic-actions.tenant.model') !== null && $entry->tenantScoped;
-        $route = $this->laravel->make(Router::class)->getRoutes()->getByName($tenantScoped ? McpMount::TENANT_ROUTE : McpMount::ROUTE);
         $open = $entry->confirmsOnMcp() ? 'open, each call confirmed by the person' : 'open';
 
-        if ($route?->getAction(McpMount::MARK) === true) {
-            return "{$open}  POST ".($route->getDomain() === null ? '' : $route->getDomain().'/').$route->uri();
+        // The first of its paths the package mounted: a tenant-scoped action on the tenant path, else on the base path
+        // while mcp.tenant_argument serves it there.
+        foreach (McpMount::paths($entry) as $tenantPath) {
+            $route = $this->laravel->make(Router::class)->getRoutes()->getByName($tenantPath ? McpMount::TENANT_ROUTE : McpMount::ROUTE);
+
+            if ($route?->getAction(McpMount::MARK) === true) {
+                return "{$open}  POST ".($route->getDomain() === null ? '' : $route->getDomain().'/').$route->uri();
+            }
         }
 
-        return "{$open}, not mounted: ".(McpMount::unmounted($tenantScoped) ?? 'the path belongs to another route');
+        return "{$open}, not mounted: ".(McpMount::unreachable($entry) ?? 'the path belongs to another route');
     }
 
     /**

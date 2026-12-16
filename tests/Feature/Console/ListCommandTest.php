@@ -17,6 +17,7 @@ use Tests\Fixtures\Checks\McpAccount;
 use Tests\Fixtures\Checks\McpRoutes;
 use Tests\Fixtures\Discovery\Segments\KebabNamed;
 use Tests\Fixtures\Initialize\ShowShareLink;
+use Tests\Fixtures\Mcp\Stores\StoreDirectory;
 use Tests\Fixtures\Misconfigured\DestructiveForAgents;
 use Tests\Fixtures\Misconfigured\ExposesNothing;
 use Tests\Fixtures\Misconfigured\NoAuthorize;
@@ -316,6 +317,15 @@ describe('mcp line', function () {
 
         expect(actionBlock($output, 'team-note'))->toContain('  mcp        open  POST mcp/t/{team}')
             ->and(actionBlock($output, 'mcp-account'))->toContain('  mcp        open  POST mcp/actions');
+    });
+
+    it('names the base path for a tenant-scoped action while the tenant argument serves it there', function () {
+        $this->useTeamTenancy();
+        config(['agentic-actions.mcp.tenant_argument' => 'team', 'agentic-actions.tenant.directory' => StoreDirectory::class]);
+
+        McpRoutes::mount('mcp/actions');
+
+        expect(actionBlock(listActionsCommand()[1], 'team-note'))->toContain('  mcp        open  POST mcp/actions');
     });
 
     it('names the host the base path is bound to', function () {
